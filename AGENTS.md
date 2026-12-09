@@ -50,3 +50,7 @@ python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8765
 - 不要重写整个前端（不迁移 Vue/React，除非用户明确要求）。
 - 不要改 `app.js` 里的业务逻辑和元素 id；只加，不删。
 - 不要用图库照片换掉现有题图以外的位置，新增图片必须写明授权和作者。
+
+## 运动混剪与技术检查
+
+后续剪辑、声音与导出开发参考 [docs/openmontage-adoption.md](docs/openmontage-adoption.md)。保留动作完整性，区分技术质检和精彩识别；报告测量值，不编造音乐、动作或响度结论。

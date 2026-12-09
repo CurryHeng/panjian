@@ -17,3 +17,15 @@
   .range-fields>.button{width:100%}
   .range-arrow{display:none}
 }
+
+@media(max-width:650px){
+  .topbar{gap:12px;flex-wrap:wrap}
+  .brand{flex-wrap:wrap;gap:4px 10px}
+  .top-meta{flex-wrap:wrap;gap:8px}
+  .project-picker select{min-width:0}
+  .viewer,.selection-panel{min-width:0}
+  .tl-label{letter-spacing:0;gap:10px}
+  .range-fields label{flex-basis:40%}
+}
+
+@media(max-width:650px){.brand{flex-shrink:0}.brand b{white-space:nowrap}}

@@ -40,14 +40,46 @@
     </div>
     <p class="hint">先保留接盘前的配合，再确定结束位置。可在初版集锦上增删和调整片段。</p>
   </section>
+  <section class="mix-preview-panel" aria-labelledby="mix-preview-heading">
+    <div class="section-heading"><h2 id="mix-preview-heading">混剪预览</h2><span>无需等待导出</span></div>
+    <div class="screen"><video id="mix-video" preload="metadata" playsinline aria-label="按选段顺序预览变速与配乐"></video></div>
+    <audio id="mix-audio" preload="metadata" hidden></audio>
+    <div class="clip-actions"><button id="mix-play" type="button" disabled>播放混剪</button><button id="mix-stop" type="button" disabled>回到开头</button></div>
+    <label class="hint" for="mix-position">成片位置 <output id="mix-clock" aria-live="off">00:00.0 / 00:00.0</output></label>
+    <input id="mix-position" type="range" min="0" max="0" step="0.01" value="0" disabled aria-label="混剪预览成片位置">
+    <p id="mix-state" class="hint" role="status">添加片段后，按当前顺序预览画面、配乐与现场声。</p>
+    <p class="hint">预览使用当前编辑，无需保存。浏览器跳段可能短暂停顿；最终切点与混音以导出成片为准。</p>
+  </section>
 </section>
 <section class="selection-panel">
   <div class="section-heading"><h2>我的集锦 <span id="count">0</span></h2><span id="total">共 0 秒</span></div>
   <p class="panel-intro">按下方顺序成片。标题与备注用于整理，当前版本不烧录进视频。</p>
   <div id="clips"><div class="empty-list">还没有选中回合<br><small>在左侧标记起止时间，添加第一个片段。</small></div></div>
+  <section class="music-panel" aria-labelledby="music-heading">
+    <div class="section-heading"><h2 id="music-heading">音乐与现场声</h2><span>配乐混剪</span></div>
+    <label for="music-select">背景音乐</label>
+    <select id="music-select"><option value="">不添加背景音乐</option></select>
+    <div class="music-upload"><label for="music-file">上传其他音乐</label><input id="music-file" type="file" accept=".mp3,.wav,.m4a,.aac,.flac,.ogg"><small>支持 MP3 / WAV 等，最大 100 MiB</small></div>
+    <audio id="music-preview" controls preload="metadata" aria-label="背景音乐试听" hidden></audio>
+    <p id="music-info" class="hint">选择音乐后，可试听并调整起点。导出时音乐不足会循环播放。</p>
+    <fieldset id="mix-fields" disabled>
+      <legend>配乐设置</legend>
+      <div class="mix-grid">
+        <label>音乐起点（秒）<input id="music-start" type="number" min="0" step="0.1" value="0"></label>
+        <button id="music-mark" class="button secondary" type="button">使用试听位置</button>
+        <label>音乐音量 <output id="music-volume-value">70%</output><input id="music-volume" type="range" min="0" max="100" value="70"></label>
+        <label>现场原声 <output id="original-volume-value">35%</output><input id="original-volume" type="range" min="0" max="100" value="35"></label>
+        <label>音乐淡入（秒）<input id="music-fade-in" type="number" min="0" max="10" step="0.1" value="0.5"></label>
+        <label>音乐淡出（秒）<input id="music-fade-out" type="number" min="0" max="10" step="0.1" value="1.5"></label>
+      </div>
+    </fieldset>
+    <div class="clip-actions"><button id="beat-analyze" type="button">分析卡点建议</button><button id="beat-apply" type="button" disabled>应用建议</button><button id="beat-undo" type="button" disabled>撤销应用</button></div>
+    <p id="beat-info" class="hint" aria-live="polite">分析音乐重音，建议以小幅变速对齐切点。保留动作范围，应用后请观看成片确认。</p>
+    <p class="hint">上方试听仅播放背景音乐；左侧「混剪预览」可同时查看变速画面、配乐与现场声。</p>
+  </section>
   <div class="export-panel">
     <div id="save-state">尚未选择素材</div>
-    <button id="save" class="button secondary" disabled>保存片段</button>
+    <button id="save" class="button secondary" disabled>保存剪辑设置</button>
     <button id="export" class="button primary" disabled>生成精彩集锦 ↗</button>
     <div id="job" aria-live="polite"></div>
     <video id="result" aria-label="自动生成的集锦" controls playsinline hidden style="position:static;width:100%;height:auto;max-height:400px"></video>
@@ -58,4 +90,4 @@
 </div>
 <div id="notice" role="status" aria-live="polite"></div>
 <footer>集锦基于人物和画面运动推荐，可在生成后调整选段。 · 题图：Jeffrey F Lin / Unsplash</footer>
-</main><script src="/static/app.js"></script></body></html>
+</main><script src="/static/app.js"></script><script src="/static/mix-preview.js"></script></body></html>
