@@ -35,12 +35,15 @@ def export_clips(source, clips, directory):
     parts = []
     for index, clip in enumerate(clips):
         part = directory / f'part-{index:04d}.mp4'
-        run_ffmpeg(['-y', '-ss', clip['start'], '-i', source,
-                    '-t', clip['end'] - clip['start'], '-map', '0:v:0', '-map', '0:a:0?',
-                    '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1',
+        speed = clip.get('speed', 1)
+        if not math.isfinite(speed) or not 0.5 <= speed <= 2:
+            raise ValueError('片段速度需在 0.5 到 2 倍之间')
+        run_ffmpeg(['-y', '-ss', clip['start'], '-t', clip['end'] - clip['start'], '-i', source, '-map', '0:v:0', '-map', '0:a:0?',
+                    '-vf', f'setpts=(PTS-STARTPTS)/{speed},scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps=30',
+                    '-af', f'asetpts=PTS-STARTPTS,atempo={speed}',
                     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
                     '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '48000',
-                    '-avoid_negative_ts', 'make_zero', part])
+                    '-t', (clip['end'] - clip['start']) / speed, part])
         parts.append(part)
     # Only generated, fixed ASCII names appear in the concat file.
     manifest = directory / 'concat.txt'
@@ -53,3 +56,102 @@ def export_clips(source, clips, directory):
         part.unlink(missing_ok=True)
     manifest.unlink(missing_ok=True)
     return output
+
+
+def probe_audio(path):
+    """Read audio metadata with the same bundled FFmpeg used by exports."""
+    import re
+    result = subprocess.run(
+        [imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-hide_banner', '-i', str(path),
+         '-map', '0:a:0', '-t', '0.1', '-f', 'null', '-'],
+        capture_output=True, timeout=30,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    text = result.stderr.decode('utf-8', errors='replace')
+    duration = re.search(r'Duration: (\d+):(\d+):(\d+(?:\.\d+)?)', text)
+    if result.returncode or not duration or 'Audio:' not in text:
+        raise ValueError('无法读取音乐，请选择完整、可播放的音频文件')
+    hours, minutes, seconds = map(float, duration.groups())
+    value = hours * 3600 + minutes * 60 + seconds
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError('音乐时长无效')
+    return {'duration': value}
+
+
+def mix_music(video, music, settings, directory):
+    """Mix into a new file; use encoded duration so fades end with the picture."""
+    duration = probe(video)['duration']
+    reader = imageio_ffmpeg.read_frames(str(video))
+    try:
+        has_audio = bool(next(reader).get('audio_codec'))
+    finally:
+        reader.close()
+    fade_in = min(settings['fade_in'], duration / 2)
+    fade_out = min(settings['fade_out'], duration / 2)
+    bg = (f"[1:a:0]atrim=duration={duration},asetpts=PTS-STARTPTS,"
+          f"volume={settings['music_volume']}")
+    if fade_in:
+        bg += f',afade=t=in:st=0:d={fade_in}'
+    if fade_out:
+        bg += f',afade=t=out:st={duration-fade_out}:d={fade_out}'
+    graph = bg + '[bg];'
+    if has_audio:
+        graph += (f"[0:a:0]volume={settings['original_volume']}[original];"
+                  '[original][bg]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95:latency=1[a]')
+    else:
+        graph += '[bg]alimiter=limit=0.95:latency=1[a]'
+    mixed = Path(directory) / 'mixed.mp4'
+    run_ffmpeg(['-y', '-i', video, '-stream_loop', '-1', '-ss', settings['start'],
+                '-i', music, '-filter_complex', graph, '-map', '0:v:0', '-map', '[a]',
+                '-c:v', 'copy', '-c:a', 'aac', '-ar', '48000', '-ac', '2',
+                '-t', duration, '-movflags', '+faststart', mixed])
+    probe(mixed)
+    mixed.replace(video)
+    return Path(video)
+
+
+def analyze_beats(path, start=0, duration=60):
+    """Estimate audible onsets, not action highlights or guaranteed musical beats.
+
+    Decode a bounded window, following the same loop/start rules as music export.
+    Working memory stays under 12 MB even at the 180-second API limit.
+    """
+    import numpy as np
+    if not all(math.isfinite(v) for v in (start, duration)) or start < 0 or not 0 < duration <= 180:
+        raise ValueError('节拍分析窗口需在 0 到 180 秒之间')
+    result = subprocess.run(
+        [imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-v', 'error',
+         '-stream_loop', '-1', '-ss', str(start), '-i', str(path), '-t', str(duration),
+         '-vn', '-af', f'asetpts=PTS-STARTPTS,atrim=duration={duration}',
+         '-ac', '1', '-ar', '8000', '-f', 'f32le', '-'],
+        capture_output=True, timeout=60,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if result.returncode:
+        raise ValueError('音乐节拍分析失败，请更换音频重试')
+    samples = np.frombuffer(result.stdout, dtype='<f4')[:int(duration * 8000)]
+    frames = len(samples) // 80
+    if frames < 3:
+        return {'beats': [], 'duration': duration, 'method': 'energy-onset'}
+    energy = np.sqrt(np.mean(samples[:frames * 80].reshape(-1, 80) ** 2, axis=1))
+    onset = np.maximum(0, energy - np.concatenate(([0], energy[:-1])))
+    threshold = max(float(np.percentile(onset, 85)), float(onset.max()) * 0.12, 0.001)
+    candidates = [i for i in range(1, frames - 1)
+                  if onset[i] > threshold and onset[i] >= onset[i-1] and onset[i] >= onset[i+1]]
+    # Strongest onset wins within 220 ms; sort back into playback order.
+    chosen = []
+    occupied = np.zeros(frames, dtype=bool)
+    for i in sorted(candidates, key=lambda i: float(onset[i]), reverse=True):
+        if not occupied[i]:
+            chosen.append(round(i * 0.01, 3))
+            occupied[max(0, i-21):min(frames, i+22)] = True
+    return {'beats': sorted(chosen), 'duration': duration, 'method': 'energy-onset'}
+
+
+def output_timeline(clips):
+    cursor = 0.0
+    result = []
+    for clip in clips:
+        length = (clip['end'] - clip['start']) / clip.get('speed', 1)
+        result.append(dict(id=clip['id'], source_start=clip['start'], source_end=clip['end'],
+                           speed=clip.get('speed', 1), output_start=cursor, output_end=cursor + length))
+        cursor += length
+    return result

@@ -45,3 +45,30 @@
 #download-options[hidden]{display:none}
 #download-options label,#download-options small{font-size:12px;color:var(--muted)}
 #choose-location{width:100%}
+
+/* 配乐编辑沿用分割线与原生表单，不增加卡片层级。 */
+.music-panel{margin-top:24px;padding-top:20px;border-top:1px solid var(--line);display:grid;gap:10px;min-width:0}
+.music-panel>label,.music-upload label{font-size:12px;font-weight:800;color:var(--muted)}
+.music-panel select,.music-panel input[type=file]{width:100%;min-width:0;max-width:100%}
+.music-panel audio{width:100%;height:40px}
+.music-upload{display:grid;gap:6px}
+.music-upload small{color:var(--muted);font-size:12px}
+.music-panel fieldset{margin:0;padding:12px 0 0;border:0;border-top:1px solid var(--line);min-width:0}
+.music-panel legend{font-size:12px;color:var(--muted);padding-right:10px}
+.mix-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:end}
+.mix-grid label{font-size:12px;color:var(--muted);min-width:0}
+.mix-grid input{width:100%;display:block;margin-top:6px;min-width:0}
+.mix-grid output{float:right;color:var(--text)}
+.mix-grid input[type=range]{padding:0;accent-color:var(--text)}
+.mix-grid .button{font-size:12px;padding:10px 6px}
+@media(prefers-reduced-motion:reduce){.button{transition:none}.button:hover{transform:none}}
+
+.clip-speed{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:12px}
+.clip-speed input{width:100px;margin-left:auto}
+
+/* 混剪预览复用素材播放器和片段操作，不增加卡片层级。 */
+.mix-preview-panel{margin-top:28px;padding-top:20px;border-top:1px solid var(--line);display:grid;gap:12px;min-width:0}
+.mix-preview-panel .section-heading{margin-bottom:0}
+.mix-preview-panel .hint{margin:0}
+#mix-position{width:100%;min-width:0;padding:0;accent-color:var(--text)}
+#mix-clock{color:var(--text);font-variant-numeric:tabular-nums}

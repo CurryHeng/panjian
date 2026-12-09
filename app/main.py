@@ -1,5 +1,8 @@
 """Single-user local prototype. Do not expose this server on a network."""
 import json
+import hashlib
+import shutil
+import subprocess
 import logging
 import os
 import threading
@@ -9,16 +12,17 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, UploadFile, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from app.media import export_clips, probe, run_ffmpeg
+from app.media import export_clips, probe, run_ffmpeg, probe_audio, mix_music, analyze_beats, output_timeline
 import imageio_ffmpeg
 from app.highlights import build_plan, NoHighlights
+from app.quality import inspect_export
 
 BASE = Path(__file__).resolve().parent
 MAX_UPLOAD = 2 * 1024 ** 3
@@ -32,10 +36,22 @@ class Clip(BaseModel):
     end: float = Field(gt=0)
     title: str = Field(default='', max_length=200)
     notes: str = Field(default='', max_length=4000)
+    speed: float = Field(default=1, ge=0.5, le=2)
+
+
+class MusicMix(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False, extra='forbid')
+    music_id: str | None = Field(default=None, pattern=r'^(library|upload)-[0-9a-f]{32}$')
+    start: float = Field(default=0, ge=0)
+    music_volume: float = Field(default=0.7, ge=0, le=1)
+    original_volume: float = Field(default=0.35, ge=0, le=1)
+    fade_in: float = Field(default=0.5, ge=0, le=10)
+    fade_out: float = Field(default=1.5, ge=0, le=10)
 
 
 class Selections(BaseModel):
     clips: list[Clip] = Field(max_length=100)
+    mix: MusicMix | None = None
 
 
 def create_app(data_dir=None):
@@ -44,6 +60,10 @@ def create_app(data_dir=None):
     exports = root / 'exports'
     projects.mkdir(parents=True, exist_ok=True)
     exports.mkdir(parents=True, exist_ok=True)
+    music_store = root / 'music'
+    music_store.mkdir(parents=True, exist_ok=True)
+    music_library = BASE.parent / '素材' / '背景音乐'
+    audio_extensions = {'.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg'}
     lock = threading.RLock()
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='panjian-export')
 
@@ -103,6 +123,93 @@ def create_app(data_dir=None):
     @app.get('/api/health')
     def health():
         return {'status': 'ok', 'mode': 'local-auto-highlights'}
+
+    def music_paths():
+        paths = {}
+        if music_library.is_dir():
+            for candidate in sorted(music_library.iterdir()):
+                if (candidate.is_file() and not candidate.is_symlink()
+                        and candidate.suffix.lower() in audio_extensions):
+                    mid = 'library-' + hashlib.sha256(candidate.name.encode('utf-8')).hexdigest()[:32]
+                    paths[mid] = candidate
+        for candidate in music_store.iterdir():
+            if candidate.suffix.lower() in audio_extensions and candidate.is_file():
+                paths['upload-' + candidate.stem] = candidate
+        return paths
+
+    def music_path(mid):
+        candidate = music_paths().get(mid)
+        if candidate is None:
+            raise HTTPException(404, '找不到音乐，请重新选择或上传')
+        return candidate
+
+    def validate_mix(mix):
+        if mix.music_id:
+            try:
+                meta = probe_audio(music_path(mix.music_id))
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            if mix.start >= meta['duration']:
+                raise HTTPException(422, '音乐起点必须小于音乐时长')
+
+    @app.get('/api/music')
+    def list_music():
+        result = []
+        for mid, candidate in music_paths().items():
+            try:
+                meta = probe_audio(candidate)
+                label = candidate.name
+                if mid.startswith('upload-'):
+                    info = candidate.with_suffix('.json')
+                    if info.exists():
+                        label = read(info)['name']
+                result.append(dict(id=mid, name=label, **meta,
+                                   url=f'/api/music/{mid}/audio'))
+            except ValueError:
+                continue
+        return result
+
+    @app.get('/api/music/{mid}/beats')
+    def music_beats(mid: str, start: float = Query(default=0, ge=0, allow_inf_nan=False),
+                    duration: float = Query(default=60, gt=0, le=180, allow_inf_nan=False)):
+        source = music_path(mid)
+        try:
+            if start >= probe_audio(source)['duration']:
+                raise ValueError('音乐起点必须小于音乐时长')
+            return analyze_beats(source, start, duration)
+        except (ValueError, subprocess.TimeoutExpired) as exc:
+            raise HTTPException(422, '音乐分析失败，请检查音频或缩短分析时长') from exc
+
+    @app.get('/api/music/{mid}/audio')
+    def music_audio(mid: str):
+        return FileResponse(music_path(mid))
+
+    @app.post('/api/music')
+    def upload_music(file: UploadFile):
+        suffix = Path(file.filename or '').suffix.lower()
+        target = music_store / (uuid.uuid4().hex + suffix)
+        try:
+            if suffix not in audio_extensions:
+                raise HTTPException(422, '请选择 MP3、WAV、M4A、AAC、FLAC 或 OGG 音乐')
+            total = 0
+            with target.open('wb') as output:
+                while chunk := file.file.read(1024 * 1024):
+                    total += len(chunk)
+                    if total > 100 * 1024 ** 2:
+                        raise HTTPException(413, '背景音乐上限为 100 MiB')
+                    output.write(chunk)
+            meta = probe_audio(target)
+            name = Path(file.filename).name
+            write(target.with_suffix('.json'), {'name': name})
+            mid = 'upload-' + target.stem
+            return dict(id=mid, name=name, **meta, url=f'/api/music/{mid}/audio')
+        except (HTTPException, ValueError) as exc:
+            target.unlink(missing_ok=True)
+            if isinstance(exc, HTTPException):
+                raise
+            raise HTTPException(422, str(exc)) from exc
+        finally:
+            file.file.close()
 
     @app.get('/api/projects')
     def list_projects():
@@ -177,12 +284,16 @@ def create_app(data_dir=None):
         with lock:
             path = project_path(pid)
             project = read(path)
-            clips = [c.model_dump() for c in selection.clips]
+            clips = [c.model_dump(exclude={'speed'} if 'speed' not in c.model_fields_set else set())
+                     for c in selection.clips]
             if len({c['id'] for c in clips}) != len(clips):
                 raise HTTPException(422, '片段编号不能重复')
             for clip in clips:
                 if clip['start'] >= clip['end'] or clip['end'] > project['duration']:
                     raise HTTPException(422, '片段需满足：0 ≤ 起点 < 终点 ≤ 视频时长')
+            if selection.mix is not None:
+                validate_mix(selection.mix)
+                project['mix'] = selection.mix.model_dump()
             project['clips'] = clips
             write(path, project)
             return project
@@ -209,19 +320,49 @@ def create_app(data_dir=None):
             write(path, job)
             output = export_clips(source,
                                   project['clips'], path.parent)
+            mix = project.get('mix')
+            if mix and mix.get('music_id'):
+                job.update(stage='mixing')
+                write(path, job)
+                output = mix_music(output, path.parent / job['music_file'], mix, path.parent)
+            write(path.parent / 'render-plan.json', {
+                'schema_version': 1, 'project_id': project['id'],
+                'clips': project['clips'], 'mix': mix,
+                'output_timeline': output_timeline(project['clips']),
+                'music_name': job.get('music_name'), 'output_duration': probe(output)['duration']})
+            job.update(stage='checking')
+            write(path, job)
+            quality = inspect_export(output, project['clips'], expect_audio=bool(mix and mix.get('music_id')))
+            write(path.parent / 'quality-report.json', quality)
+            job['quality_status'] = quality['status']
+            job['quality_url'] = f"/api/jobs/{job['id']}/quality"
+            if quality['status'] == 'failed':
+                raise ValueError('成片技术检查失败')
             job.update(status='completed', bytes=output.stat().st_size,
                        download_url=f"/api/exports/{job['id']}")
         except NoHighlights as exc:
             job.update(status='no_candidates', error=str(exc))
         except Exception:
             logger.exception('Export failed: %s', job['id'])
-            job.update(status='failed', error='导出失败，请确认磁盘空间、片段范围及视频可播放性后重试。')
+            job.update(status='failed', error=('成片技术检查失败，请重新导出并查看质量报告。'
+                       if job.get('quality_status') == 'failed' else
+                       '导出失败，请确认磁盘空间、片段范围及视频可播放性后重试。'))
         write(path, job)
 
     def queue_job(project, automatic=False):
         jid = uuid.uuid4().hex
-        (exports / jid).mkdir()
         job = {'id': jid, 'project_id': project['id'], 'status': 'queued', 'error': None, 'automatic': automatic}
+        mix = project.get('mix')
+        if mix and mix.get('music_id'):
+            settings = MusicMix(**mix)
+            validate_mix(settings)
+            music = music_path(settings.music_id)
+            # Each export owns an immutable copy, independent of later settings or library changes.
+            job['music_file'] = 'music' + music.suffix.lower()
+            job['music_name'] = music.name
+            (exports / jid).mkdir()
+            shutil.copyfile(music, exports / jid / job['music_file'])
+        (exports / jid).mkdir(exist_ok=True)
         write(job_path(jid), job)
         pool.submit(perform_export, dict(job), project)
         return job
@@ -236,6 +377,11 @@ def create_app(data_dir=None):
             if any(j['status'] in ('queued', 'running') for j in active):
                 raise HTTPException(409, '已有导出任务，请等待完成后再试')
             return queue_job(project)
+
+    @app.get('/api/jobs/{jid}/quality')
+    def get_quality(jid: str):
+        read(job_path(jid))
+        return read(job_path(jid).parent / 'quality-report.json')
 
     @app.get('/api/jobs/{jid}')
     def get_job(jid: str):

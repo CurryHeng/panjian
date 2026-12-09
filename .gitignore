@@ -15,3 +15,6 @@ runtime-logs/
 # Local secrets and browser state
 .env
 .env.*
+
+# Local source footage and licensed background music
+素材/
