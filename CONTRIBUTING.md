@@ -101,7 +101,7 @@ git remote add upstream https://github.com/CurryHeng/panjian.git
 git fetch origin
 git switch main
 git pull --ff-only origin main
-git switch -c feature/功能名称
+git switch -c feature/download-location
 ```
 
 使用 Fork 时执行：
@@ -111,7 +111,7 @@ git fetch upstream
 git switch main
 git merge --ff-only upstream/main
 git push origin main
-git switch -c feature/功能名称
+git switch -c feature/download-location
 ```
 
 如果 `--ff-only` 失败，不要强制覆盖个人 Fork 的 `main`。先保存当前工作，再处理分支差异。
@@ -140,45 +140,69 @@ git diff --check
 git status
 ```
 
-如果只修改文档，只暂存计划内的文档文件。例如：
+## PR 标题和提交信息规范
 
-```powershell
-git add CONTRIBUTING.md "剪辑逻辑.md" TODO.md
-```
+主仓库协作者和 Fork 贡献者使用同一套格式。**PR 标题和 Git 提交摘要用英文，PR 正文用中文。**
 
-不要使用不加筛选的 `git add .`，除非已经确认工作区没有本地素材、缓存或临时文件。
+标题和提交摘要统一写成 `type: verb + description`。类型用小写，英文冒号后留一个空格，描述以小写动词原形开头，末尾不加句号。保留 API、FFmpeg 等专有名词的大小写。
+
+| 类型 | 适用场景 | 示例 |
+| --- | --- | --- |
+| `feat` | 新增功能 | `feat: recommend transitions between clips` |
+| `fix` | 修复错误 | `fix: restore preview for HEVC videos` |
+| `docs` | 更新文档 | `docs: explain how to contribute from a fork` |
+| `style` | 调整界面外观或排版 | `style: make transition controls more visible` |
+| `refactor` | 调整代码结构，保持行为不变 | `refactor: extract motion scoring into a separate module` |
+| `perf` | 提升速度或降低资源占用 | `perf: reduce memory usage during video export` |
+| `test` | 新增或修改测试 | `test: cover camera motion compensation` |
+| `chore` | 维护依赖、工具或配置 | `chore: update development dependencies` |
+
+PR 标题概括整个分支的主要改动，每条提交摘要只说明该次提交。以优化运动量计算为例：
+
+- PR 标题用 `feat: compensate for camera motion and normalize activity by player size`。
+- 实现镜头补偿时用 `feat: compensate for camera motion in activity scores`。
+- 补充远近人物对比测试时用 `test: compare activity scores across player sizes`。
+
+创建 PR 时检查 GitHub 自动填入的标题，避免直接使用分支名、工具名或文件名。涉及界面改动时，在提交正文中列出改动的 CSS 模块。
 
 ## 提交分支和创建 Pull Request
 
-有主仓库写入权限时：
+在当前贡献分支上，只暂存本次修改的文件。以下示例适用于更新贡献指南和进度记录：
 
 ```powershell
-git add <本次需要提交的文件>
-git commit -m "说明本次修改内容"
-git push -u origin <分支名>
+git status -sb
+git add -- CONTRIBUTING.md TODO.md
+git diff --cached
+git commit -m "docs: standardize pull request titles and commit messages"
+git push -u origin HEAD
 ```
 
-使用 Fork 时：
+两种贡献方式都推送到自己的 `origin`。在 GitHub 创建 PR 时，目标统一选 `CurryHeng/panjian` 的 `main`，来源按下表选择。
 
-```powershell
-git add <本次需要提交的文件>
-git commit -m "说明本次修改内容"
-git push -u origin <分支名>
+| 贡献方式 | head repository（来源仓库） | compare branch（来源分支） |
+| --- | --- | --- |
+| 直接在主仓库开发 | `CurryHeng/panjian` | 刚推送的贡献分支 |
+| 通过 Fork 开发 | `你的用户名/panjian` | 刚推送的贡献分支 |
+
+### PR 正文模板
+
+复制下面的模板，用中文替换提示文字。验证结果按实际情况填写，未执行的检查注明原因。
+
+```markdown
+## 修改目的
+说明遇到的问题或希望改善的使用体验。
+
+## 主要改动
+列出受影响的功能和文件，说明改动后的行为。
+
+## 验证方式
+写出测试命令或手动操作步骤、实际结果及未验证的部分。
+
+## 影响与风险
+说明对视频编码、导出、浏览器兼容性或本地数据的影响，列出需要复查的边界情况。
 ```
 
-推送后，在 GitHub 创建 Pull Request：
-
-- **base repository** 选择 `CurryHeng/panjian`。
-- **base branch** 选择 `main`。
-- **head repository** 选择你的 Fork。
-- **compare branch** 选择本次贡献分支。
-
-PR 描述应说明：
-
-- 修改了哪些文件和功能。
-- 如何验证，使用了哪些测试命令。
-- 是否涉及视频编码、导出、浏览器兼容或本地数据。
-- 是否需要维护者特别检查某个边界情况。
+### 审核与合并权限
 
 当前仓库要求通过 Pull Request 进入 `main`。审批数暂设为 `0`，所以维护者检查通过后可以直接合并。若以后恢复审批要求，需要有其他具备相应权限的协作者审核，PR 作者不能用自己的审核满足要求。
 
