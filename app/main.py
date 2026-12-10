@@ -23,6 +23,7 @@ from app.media import export_clips, probe, run_ffmpeg, probe_audio, mix_music, a
 import imageio_ffmpeg
 from app.highlights import build_plan, NoHighlights
 from app.quality import inspect_export
+from app.multisource import validate_sources
 from app.transitions import Effect, plan_transitions
 
 BASE = Path(__file__).resolve().parent
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 
 class Clip(BaseModel):
+    source_id: str | None = Field(default=None, max_length=80)
     model_config = ConfigDict(allow_inf_nan=False)
     id: str = Field(min_length=1, max_length=80)
     start: float = Field(ge=0)
@@ -292,13 +294,11 @@ def create_app(data_dir=None):
         with lock:
             path = project_path(pid)
             project = read(path)
-            clips = [c.model_dump(exclude={'speed'} if 'speed' not in c.model_fields_set else set())
+            clips = [c.model_dump(exclude_none=True, exclude={'speed'} if 'speed' not in c.model_fields_set else set())
                      for c in selection.clips]
             if len({c['id'] for c in clips}) != len(clips):
                 raise HTTPException(422, '片段编号不能重复')
-            for clip in clips:
-                if clip['start'] >= clip['end'] or clip['end'] > project['duration']:
-                    raise HTTPException(422, '片段需满足：0 ≤ 起点 < 终点 ≤ 视频时长')
+            validate_sources(project, clips)
             if selection.mix is not None:
                 validate_mix(selection.mix)
                 project['mix'] = selection.mix.model_dump()
