@@ -1,11 +1,12 @@
 /* Independent preview transport; existing source editing and export remain intact. */
 (() => {
   'use strict';
-  function planClips(items) {
+  function planClips(items, transitions = []) {
     let cursor = 0;
-    return items.map(c => {
+    return items.map((c,i) => {
       const speed = c.speed ?? 1;
       if (![c.start,c.end,speed].every(Number.isFinite) || c.start < 0 || c.end <= c.start || speed < 0.5 || speed > 2) throw new Error('请先修正片段范围和速度');
+      cursor -= transitions[i-1]?.duration || 0;
       const row = {...c, speed, outputStart:cursor};
       cursor += (c.end-c.start)/speed;
       return {...row, outputEnd:cursor};
@@ -30,7 +31,7 @@
   let plan = [], mix = null, track = null, key = '', active = false, changing = false;
   let position = 0, index = 0, controller = null, frame = 0, lastSync = 0;
   const total = () => plan.at(-1)?.outputEnd || 0;
-  const editKey = () => JSON.stringify([project?.id,clips,readMix()]);
+  const editKey = () => JSON.stringify([project?.id,clips,manualSelections(),readMix()]);
   function clock() {
     slider.value = position;
     $('mix-clock').textContent = `${time(position)} / ${time(total())}`;
@@ -125,7 +126,7 @@
   function prepare() {
     validateMusicFields();
     if (clips.some(c => !validRange(c.start,c.end))) throw new Error('请先修正片段范围');
-    plan = planClips(clips); mix = readMix();
+    plan = planClips(clips,transitionRows()); mix = readMix();
     track = mix.music_id ? musicTracks.find(t => t.id === mix.music_id) : null;
     const nextKey = editKey();
     if (key !== nextKey) position = 0;

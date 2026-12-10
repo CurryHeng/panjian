@@ -48,7 +48,7 @@
     <label class="hint" for="mix-position">成片位置 <output id="mix-clock" aria-live="off">00:00.0 / 00:00.0</output></label>
     <input id="mix-position" type="range" min="0" max="0" step="0.01" value="0" disabled aria-label="混剪预览成片位置">
     <p id="mix-state" class="hint" role="status">添加片段后，按当前顺序预览画面、配乐与现场声。</p>
-    <p class="hint">预览使用当前编辑，无需保存。浏览器跳段可能短暂停顿；最终切点与混音以导出成片为准。</p>
+    <p class="hint">预览按转场后的时间轴播放画面与配乐。交叠处预览直接跳段，导出成片可查看转场画面及现场声交叉淡化。</p>
   </section>
 </section>
 <section class="selection-panel">
@@ -90,4 +90,4 @@
 </div>
 <div id="notice" role="status" aria-live="polite"></div>
 <footer>集锦基于人物和画面运动推荐，可在生成后调整选段。 · 题图：Jeffrey F Lin / Unsplash</footer>
-</main><script src="/static/app.js"></script><script src="/static/mix-preview.js"></script></body></html>
+</main><script src="/static/transitions.js"></script><script src="/static/app.js"></script><script src="/static/mix-preview.js"></script></body></html>

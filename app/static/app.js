@@ -24,6 +24,7 @@ function status() {
   $('add').disabled = !project || busy;
   $('projects').disabled = busy;
   $('file').disabled = busy;
+  document.querySelectorAll('.transition-control select').forEach(control => { control.disabled = busy; });
   musicStatus();
   document.querySelectorAll('.clip input, .clip textarea, .clip button, #start, #end, #mark-start, #mark-end').forEach(control => { control.disabled = busy; });
   document.querySelectorAll('.clip').forEach((card, i) => {
@@ -58,7 +59,7 @@ function render() {
     <textarea data-key="notes" aria-label="片段备注" maxlength="4000" placeholder="记录配合亮点或待确认的细节">${escapeHtml(c.notes)}</textarea>
     <div class="clip-actions"><button data-action="tail">预览后两秒</button><button data-action="extend">延长两秒</button><button data-action="merge" title="仅合并速度相同且相接或重叠的两个片段">合并下一段</button></div>
     <div class="clip-actions"><button data-action="preview">预览</button><button data-action="up">↑</button><button data-action="down">↓</button><button class="delete" data-action="delete">移除</button></div></article>`).join('') : '<div class="empty-list">还没有选中回合<br><small>在左侧标记起止时间，添加第一个片段。</small></div>';
-  status();
+  refreshTransitions(true); status();
 }
 async function refreshProjects(selected) {
   const projects = await api('/api/projects');
@@ -78,7 +79,7 @@ async function openProject(id) {
   busy = true; status();
   try {
   clearTimeout(pollTimer);
-  project = await api(`/api/projects/${id}`); clips = project.clips; dirty = false;
+  project = await api(`/api/projects/${id}`); clips = project.clips; restoreTransitions(); dirty = false;
   restoreMix();
   $('video').src = `/api/projects/${id}/source`; $('empty').hidden = true;
   $('source-name').textContent = project.name;
@@ -137,7 +138,7 @@ async function save() {
   validateMusicFields();
   if (clips.some(c => !Number.isFinite(c.speed ?? 1) || (c.speed ?? 1) < 0.5 || (c.speed ?? 1) > 2)) throw new Error('片段速度需在 0.5 到 2 倍之间');
   if (clips.some(c => !validRange(c.start, c.end))) throw new Error('请检查每个片段：0 ≤ 开始 < 结束 ≤ 视频时长');
-  project = await api(`/api/projects/${project.id}/clips`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({clips, mix:readMix()})});
+  project = await api(`/api/projects/${project.id}/clips`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({clips, mix:readMix(), transitions:manualSelections()})});
   dirty = false; status();
 }
 async function monitor(id) {
@@ -147,7 +148,7 @@ async function monitor(id) {
     if (job.status === 'completed') addDownload(job);
     if (['completed', 'failed','no_candidates'].includes(job.status)) {
       if (job.automatic && job.status==='completed') {
-        project = await api(`/api/projects/${job.project_id}`); clips = project.clips; render();
+        project = await api(`/api/projects/${job.project_id}`); clips = project.clips; restoreTransitions(); render();
       }
       busy = false; status(); return;
     }
@@ -179,8 +180,8 @@ $('add').onclick = () => {
 $('clips').addEventListener('input', event => {
   const key = event.target.dataset.key; if (!key) return;
   const index = Number(event.target.closest('.clip').dataset.index);
-  clips[index][key] = ['start','end','speed'].includes(key) ? Number(event.target.value) : event.target.value;
-  dirty = true; $('total').textContent = `共 ${clips.reduce((s,c) => s + Math.max(0,c.end-c.start)/(c.speed || 1),0).toFixed(1)} 秒`; renderTimeline(); status();
+  clips[index][key] = ['start','end','speed'].includes(key) ? event.target.valueAsNumber : event.target.value;
+  dirty = true; $('total').textContent = `共 ${clips.reduce((s,c) => s + Math.max(0,c.end-c.start)/(c.speed || 1),0).toFixed(1)} 秒`; refreshTransitions(); renderTimeline(); status();
 });
 $('timeline').addEventListener('click', event => {
   if (!project) return;
