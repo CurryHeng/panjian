@@ -54,7 +54,10 @@ def frame_scores(source):
 
 
 def build_plan(source, duration):
-    return plan_from_scores(frame_scores(source), duration, backtrack_enabled=os.environ.get('PANJIAN_START_BACKTRACK', '1') != '0')
+    frames = frame_scores(source)
+    plan = plan_from_scores(frames, duration, backtrack_enabled=os.environ.get('PANJIAN_START_BACKTRACK', '1') != '0')
+    plan['transition_motion'] = [round(float(row[1]), 2) for row in frames]
+    return plan
 
 
 def plan_from_scores(frames, duration, backtrack_enabled=True):

@@ -1,0 +1,37 @@
+"""Recommend cuts from source spacing and measured picture movement."""
+import math
+from typing import Literal
+
+Effect = Literal['cut', 'fade', 'slideleft', 'fadeblack', 'wipeleft']
+
+
+def _recommend(left, right, motion):
+    gap = abs(right['start'] - left['end'])
+    if motion is None or gap <= 1:
+        return 'cut', '原片衔接紧密' if gap <= 1 else '缺少运动采样'
+    if gap >= 20:
+        return 'fadeblack', '原片时间相隔至少20秒'
+    indices = (math.ceil(left['end'] * 2) - 1, math.floor(right['start'] * 2))
+    values = [motion[i] for i in indices if 0 <= i < len(motion)]
+    if not values:
+        return 'cut', '缺少运动采样'
+    if sum(values) / len(values) >= 12:
+        return 'slideleft', '切点附近画面变化较快'
+    return 'fade', '切点附近画面变化较缓'
+
+
+def plan_transitions(clips, motion, overrides=()):
+    choices = {(item['left'], item['right']): item.get('override') for item in overrides}
+    result = []
+    for left, right in zip(clips, clips[1:]):
+        recommended, reason = _recommend(left, right, motion)
+        override = choices.get((left['id'], right['id']))
+        effect = override or recommended
+        lengths = [(c['end'] - c['start']) / c.get('speed', 1) for c in (left, right)]
+        frames = math.floor(30 * min(0.3, min(lengths) / 2) + 1e-8)
+        if frames < 2:
+            effect, reason = 'cut', '片段过短，直接切换'
+        result.append(dict(left=left['id'], right=right['id'], recommended=recommended,
+                           override=override, effect=effect, reason=reason,
+                           duration=0 if effect == 'cut' else frames / 30))
+    return result

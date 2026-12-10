@@ -6,8 +6,9 @@ import subprocess
 import imageio_ffmpeg
 
 
-def inspect_export(path, clips, *, expect_audio=False, timeout=180):
+def inspect_export(path, clips, *, expect_audio=False, timeout=180, transitions=None):
     expected = sum((c['end']-c['start'])/c.get('speed', 1) for c in clips)
+    expected -= sum(t['duration'] for t in transitions or [])
     report = {
         'schema_version': 1, 'status': 'passed',
         'expected_duration': expected, 'checks': [],
