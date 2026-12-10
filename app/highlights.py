@@ -6,6 +6,9 @@ import uuid
 import os
 from app.backtrack import apply_backtrack
 
+from app.motion import motion_score, player_boxes
+
+import cv2
 import imageio_ffmpeg
 import numpy as np
 import onnxruntime as ort
@@ -26,13 +29,13 @@ def detector():
 
 def frame_scores(source):
     network = detector()
-    class_outputs = [item.name for item in network.get_outputs() if item.shape[-1] == 80]
     mean = np.array([103.53, 116.28, 123.675], dtype=np.float32)
     std = np.array([57.375, 57.12, 58.395], dtype=np.float32)
     command = [imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-loglevel', 'error', '-i', str(source),
                '-an', '-vf', 'fps=2,scale=416:416:force_original_aspect_ratio=decrease,pad=416:416:(ow-iw)/2:(oh-ih)/2',
                '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']
     previous = None
+    previous_boxes = []
     scores = []
     size = 416 * 416 * 3
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
@@ -40,11 +43,12 @@ def frame_scores(source):
             while data := process.stdout.read(size):
                 frame = np.frombuffer(data, dtype=np.uint8).reshape(416, 416, 3)
                 tensor = ((frame - mean) / std).transpose(2, 0, 1)[None]
-                outputs = network.run(class_outputs, {network.get_inputs()[0].name: tensor})
-                person = max(float(output[0, :, 0].max()) for output in outputs)
-                small = frame[::8, ::8].astype(np.int16)
-                movement = 0 if previous is None else np.abs(small - previous).mean()
-                previous = small
+                outputs = network.run(None, {network.get_inputs()[0].name: tensor})
+                person = max(float(out[0, :, 0].max()) for out in outputs if out.shape[-1] == 80)
+                boxes = player_boxes(outputs)
+                gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+                movement = 0 if previous is None else motion_score(previous, gray, previous_boxes, boxes)
+                previous, previous_boxes = gray, boxes
                 scores.append((person, movement, person * (0.25 + min(movement / 30, 1))))
         finally:
             process.stdout.close()
@@ -56,6 +60,7 @@ def frame_scores(source):
 def build_plan(source, duration):
     frames = frame_scores(source)
     plan = plan_from_scores(frames, duration, backtrack_enabled=os.environ.get('PANJIAN_START_BACKTRACK', '1') != '0')
+    plan['motion_method'] = 'player_area_camera_compensated_v1'
     plan['transition_motion'] = [round(float(row[1]), 2) for row in frames]
     return plan
 
@@ -101,7 +106,7 @@ def plan_from_scores(frames, duration, backtrack_enabled=True):
     for i, (start, end, reasons) in enumerate(merged, 1):
         notes = []
         if 'model' in reasons:
-            notes.append('人物与运动量推荐，前后各留至多2秒')
+            notes.append('人物框内运动量推荐（按人物大小归一化，尝试补偿镜头运动），前后各留至多2秒')
         if 'recording_habit_tail' in reasons:
             notes.append('含原片末尾10秒（不足10秒取全片），按拍摄习惯保留，非精彩识别结论')
         clip = dict(id=uuid.uuid4().hex, start=start, end=end,
