@@ -6,6 +6,20 @@ Effect = Literal['cut', 'fade', 'slideleft', 'fadeblack', 'wipeleft']
 
 
 def _recommend(left, right, motion):
+    if isinstance(motion, dict):
+        a, b = left['source_id'], right['source_id']
+        if a == b:
+            return _recommend(left, right, motion.get(a))
+        samples = []
+        for sid, index in ((a, math.ceil(left['end'] * 2) - 1), (b, math.floor(right['start'] * 2))):
+            values = motion.get(sid, [])
+            if 0 <= index < len(values):
+                samples.append(values[index])
+        if not samples:
+            return 'cut', '跨素材切换，缺少运动采样'
+        if sum(samples) / len(samples) >= 12:
+            return 'slideleft', '跨素材切换，画面变化较快'
+        return 'fade', '跨素材切换，画面变化较缓'
     gap = abs(right['start'] - left['end'])
     if motion is None or gap <= 1:
         return 'cut', '原片衔接紧密' if gap <= 1 else '缺少运动采样'

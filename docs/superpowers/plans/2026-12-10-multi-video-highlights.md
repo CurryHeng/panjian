@@ -34,10 +34,10 @@
 
 文件 app/multisource.py、app/highlights.py、app/main.py、app/transitions.py。接口 `select_batch(sources, plans, target)`。
 
-- [ ] 在 tests/test_batch.py 增加 test_select。25、40、20 秒按 0.8、0.7、0.9 评分，60 秒目标应保留首尾。
-- [ ] 运行 `python -m pytest tests/test_batch.py -k test_select -q`，确认现有实现未满足断言。
-- [ ] 按最高模型窗口分降序试选，按来源排序计算实际交叠，保存版本 4 的计划和逐源进度。
-- [ ] 复跑上述命令，确认通过后检查 `git diff --check` 并提交该阶段文件。
+- [x] 在 tests/test_batch.py 增加 test_select。25、40、20 秒按 0.8、0.7、0.9 评分，60 秒目标应保留首尾。
+- [x] 运行 `python -m pytest tests/test_batch.py -k test_select -q`，确认现有实现未满足断言。
+- [x] 按最高模型窗口分降序试选，按来源排序计算实际交叠，保存版本 4 的计划和逐源进度。
+- [x] 复跑上述命令，确认通过后检查 `git diff --check` 并提交该阶段文件。
 
 ### P4 浏览器交互
 

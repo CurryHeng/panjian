@@ -23,7 +23,7 @@ from app.media import export_clips, probe, run_ffmpeg, probe_audio, mix_music, a
 import imageio_ffmpeg
 from app.highlights import build_plan, NoHighlights
 from app.quality import inspect_export
-from app.multisource import validate_sources
+from app.multisource import validate_sources, select_batch
 from app.transitions import Effect, plan_transitions
 
 BASE = Path(__file__).resolve().parent
@@ -401,6 +401,8 @@ def create_app(data_dir=None):
         with lock:
             path = project_path(pid)
             project = read(path)
+            if 'sources' in project:
+                ensure_idle(pid)
             clips = [c.model_dump(exclude_none=True, exclude={'speed'} if 'speed' not in c.model_fields_set else set())
                      for c in selection.clips]
             if len({c['id'] for c in clips}) != len(clips):
@@ -417,13 +419,61 @@ def create_app(data_dir=None):
             write(path, project)
             return project
 
+    def analyze_batch(job, project, path):
+        location = project_path(project['id'])
+        plans = {}
+        motion = project.setdefault('transition_motion', {})
+        sources = project['sources']
+        job.update(stage='analyzing', total=len(sources))
+        for index, item in enumerate(sources, 1):
+            sid = item['source_id']
+            cache = location.parent / (sid + '.json')
+            job.update(current=index, filename=item['name'])
+            write(path, job)
+            try:
+                if cache.exists():
+                    plan = read(cache)
+                else:
+                    plan = build_plan(location.parent / item['source_name'], item['duration'])
+                    write(cache, plan)
+                plans[sid] = plan
+                motion[sid] = plan['transition_motion']
+                item.update(status='ready', candidates=len(plan['clips']))
+            except Exception:
+                logger.exception('Source analysis failed: %s', sid)
+                item.update(status='failed')
+            write(location, project)
+        if job.get('append') or not plans:
+            project['transitions'] = plan_transitions(project['clips'], motion, project.get('transitions', []))
+            write(location, project)
+            if not plans:
+                raise NoHighlights('素材分析失败，请检查原片后重试。')
+            job.update(status='analyzed')
+            return
+        plan = select_batch(sources, plans, project['target'])
+        write(path.parent / 'edit-plan.json', plan)
+        if not plan['clips']:
+            raise NoHighlights('没有符合条件的自动选段，请切换素材手动标记片段。')
+        job['over_target'] = plan['estimated_duration'] > project['target'] + 1e-8
+        project.update(clips=plan['clips'], transitions=plan['transitions'], selection_mode='automatic')
+        write(location, project)
+
     def perform_export(job, project):
         path = job_path(job['id'])
         try:
             job.update(status='running')
             write(path, job)
-            source = project_path(project['id']).parent / project['source_name']
-            if job.get('automatic'):
+            base = project_path(project['id']).parent
+            if 'sources' in project:
+                source = {s['source_id']: base / s['source_name'] for s in project['sources']}
+                if job.get('automatic'):
+                    analyze_batch(job, project, path)
+                    if job['status'] == 'analyzed':
+                        write(path, job)
+                        return
+            else:
+                source = base / project['source_name']
+            if job.get('automatic') and 'sources' not in project:
                 job.update(stage='analyzing')
                 write(path, job)
                 plan = build_plan(source, project['duration'])
@@ -449,7 +499,7 @@ def create_app(data_dir=None):
                 write(path, job)
                 output = mix_music(output, path.parent / job['music_file'], mix, path.parent)
             write(path.parent / 'render-plan.json', {
-                'schema_version': 2, 'project_id': project['id'], 'transitions': transitions or [],
+                'schema_version': 3 if 'sources' in project else 2, 'project_id': project['id'], 'transitions': transitions or [],
                 'clips': project['clips'], 'mix': mix,
                 'output_timeline': output_timeline(project['clips'], transitions),
                 'music_name': job.get('music_name'), 'output_duration': probe(output)['duration']})
@@ -473,11 +523,13 @@ def create_app(data_dir=None):
                        '导出失败，请确认磁盘空间、片段范围及视频可播放性后重试。'))
         write(path, job)
 
-    def queue_job(project, automatic=False):
+    def queue_job(project, automatic=False, append=False):
         jid = uuid.uuid4().hex
         job = {'id': jid, 'project_id': project['id'], 'status': 'queued', 'error': None, 'automatic': automatic}
+        if append:
+            job['append'] = True
         mix = project.get('mix')
-        if mix and mix.get('music_id'):
+        if not append and mix and mix.get('music_id'):
             settings = MusicMix(**mix)
             validate_mix(settings)
             music = music_path(settings.music_id)
@@ -490,6 +542,17 @@ def create_app(data_dir=None):
         write(job_path(jid), job)
         pool.submit(perform_export, dict(job), project)
         return job
+
+    @app.post('/api/projects/{pid}/analyze')
+    def analyze(pid: str, target: int | None = Query(None, ge=1), append: bool = False):
+        with lock:
+            project = read(project_path(pid))
+            ensure_idle(pid)
+            if not project.get('sources'):
+                raise HTTPException(422, '请先上传视频')
+            if target is not None:
+                project['target'] = target
+            return queue_job(project, automatic=True, append=append)
 
     @app.post('/api/projects/{pid}/exports')
     def start_export(pid: str):
