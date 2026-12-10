@@ -267,12 +267,113 @@ def create_app(data_dir=None):
     def get_project(pid: str):
         return read(project_path(pid))
 
+    def ensure_idle(pid):
+        for path in exports.glob('*/job.json'):
+            task = read(path)
+            if task['project_id'] == pid and task['status'] in ('queued', 'running'):
+                raise HTTPException(409, '正在处理此项目，请稍后再操作')
+
+    @app.post('/api/batches')
+    def new_batch(target: int = Query(60, ge=1)):
+        from datetime import datetime, timezone
+        pid = uuid.uuid4().hex
+        path = project_path(pid)
+        path.parent.mkdir()
+        project = dict(id=pid, name='多视频集锦', sources=[], clips=[], target=target,
+                       duration=0, width=0, height=0, bytes=0, selection_mode='manual',
+                       created_at=datetime.now(timezone.utc).isoformat())
+        write(path, project)
+        return project
+
+    def update_batch(project):
+        sources = project['sources']
+        first = sources[0] if sources else {}
+        project.update(name=f"混剪 · {first.get('name', '等待上传')} · {len(sources)} 条",
+                       bytes=sum(s['bytes'] for s in sources),
+                       duration=first.get('duration', 0), width=first.get('width', 0),
+                       height=first.get('height', 0))
+
+    @app.post('/api/projects/{pid}/sources')
+    def add_source(pid: str, file: UploadFile):
+        path = project_path(pid)
+        read(path)
+        suffix = Path(file.filename or '').suffix.lower()
+        if suffix not in ('.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'):
+            raise HTTPException(422, '不支持此视频格式')
+        sid = uuid.uuid4().hex
+        dest = path.parent / (sid + suffix)
+        try:
+            size = 0
+            with dest.open('xb') as stream:
+                while chunk := file.file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_UPLOAD:
+                        raise HTTPException(413, '单个视频上限为 2 GiB')
+                    stream.write(chunk)
+            item = dict(source_id=sid, name=Path(file.filename).name, bytes=size,
+                        source_name=dest.name, status='pending', **probe(dest))
+            with lock:
+                ensure_idle(pid)
+                project = read(path)
+                if 'sources' not in project:
+                    original = {k: project[k] for k in ('name','bytes','duration','width','height','source_name')}
+                    original.update(source_id=pid, status='pending')
+                    if 'preview_name' in project:
+                        original['preview_name'] = project.pop('preview_name')
+                    project.pop('source_name')
+                    project.update(sources=[original], target=60,
+                                   transition_motion={pid: project.get('transition_motion', [])})
+                    for clip in project['clips']:
+                        clip['source_id'] = pid
+                project['sources'].append(item)
+                update_batch(project)
+                write(path, project)
+                return project
+        except (HTTPException, ValueError, OSError) as exc:
+            dest.unlink(missing_ok=True)
+            if isinstance(exc, HTTPException):
+                raise
+            if isinstance(exc, OSError):
+                raise HTTPException(507, '写入失败，请检查磁盘空间') from exc
+            raise HTTPException(422, str(exc)) from exc
+
+    def find_source(project, sid):
+        if 'sources' not in project and sid is None:
+            return project
+        for item in project.get('sources', []):
+            if sid is None or item['source_id'] == sid:
+                return item
+        raise HTTPException(404, '素材不存在')
+
+    @app.delete('/api/projects/{pid}/sources/{sid}')
+    def remove_source(pid: str, sid: str):
+        with lock:
+            path = project_path(pid)
+            project = read(path)
+            ensure_idle(pid)
+            item = find_source(project, sid)
+            project['sources'].remove(item)
+            project['clips'] = [c for c in project['clips'] if c['source_id'] != sid]
+            project.get('transition_motion', {}).pop(sid, None)
+            project['transitions'] = plan_transitions(project['clips'], project.get('transition_motion'),
+                                                      project.get('transitions', []))
+            update_batch(project)
+            write(path, project)
+            for name in (item['source_name'], item.get('preview_name'), sid + '.json'):
+                if name:
+                    try:
+                        (path.parent / name).unlink(missing_ok=True)
+                    except OSError:
+                        logger.warning('Could not remove cached file %s', name)
+            return project
+
     @app.get('/api/projects/{pid}/source')
-    def source_video(pid: str):
-        project = read(project_path(pid))
-        directory = project_path(pid).parent
-        source = directory / project['source_name']
-        preview_name = project.get('preview_name')
+    def source_video(pid: str, source_id: str | None = None):
+        path = project_path(pid)
+        item = find_source(read(path), source_id)
+        directory = path.parent
+        source = directory / item['source_name']
+        preview_name = item.get('preview_name')
         if not preview_name:
             reader = imageio_ffmpeg.read_frames(str(source))
             try:
@@ -280,14 +381,20 @@ def create_app(data_dir=None):
             finally:
                 reader.close()
             if codec in ('hevc', 'h265'):
-                preview = directory / 'browser-preview.mp4'
-                if not preview.exists():
-                    run_ffmpeg(['-y', '-i', source, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', preview])
-                project['preview_name'] = preview.name
-                write(project_path(pid), project)
-                preview_name = preview.name
-        return FileResponse(directory / (preview_name or project['source_name']))
-
+                preview = directory / (item.get('source_id', 'browser') + '-preview.mp4')
+                temp = directory / (uuid.uuid4().hex + '-preview.mp4')
+                try:
+                    run_ffmpeg(['-y', '-i', source, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', temp])
+                    with lock:
+                        project = read(path)
+                        current = find_source(project, item.get('source_id', pid) if 'sources' in project else None)
+                        if not preview.exists():
+                            temp.replace(preview)
+                        current['preview_name'] = preview_name = preview.name
+                        write(path, project)
+                finally:
+                    temp.unlink(missing_ok=True)
+        return FileResponse(directory / (preview_name or item['source_name']))
 
     @app.put('/api/projects/{pid}/clips')
     def save_clips(pid: str, selection: Selections):

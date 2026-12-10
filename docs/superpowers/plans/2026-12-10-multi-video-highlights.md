@@ -25,10 +25,10 @@
 
 文件 app/main.py。接口 `POST /api/batches、POST /api/projects/{pid}/sources`。
 
-- [ ] 在 tests/test_batch.py 增加 test_upload。同名上传两次得到不同 ID，损坏上传返回 422，删除一条后另一条可预览。
-- [ ] 运行 `python -m pytest tests/test_batch.py -k test_upload -q`，确认现有实现未满足断言。
-- [ ] 逐文件分块落盘并探测，按来源隔离缓存，删除时同步清理引用。
-- [ ] 复跑上述命令，确认通过后检查 `git diff --check` 并提交该阶段文件。
+- [x] 在 tests/test_batch.py 增加 test_upload。同名上传两次得到不同 ID，损坏上传返回 422，删除一条后另一条可预览。
+- [x] 运行 `python -m pytest tests/test_batch.py -k test_upload -q`，确认现有实现未满足断言。
+- [x] 逐文件分块落盘并探测，按来源隔离缓存，删除时同步清理引用。
+- [x] 复跑上述命令，确认通过后检查 `git diff --check` 并提交该阶段文件。
 
 ### P3 筛选与任务
 
