@@ -52,10 +52,10 @@
 
 文件 app/media.py。接口 `export_clips(source, clips, directory, transitions=None)`。
 
-- [ ] 在 tests/test_batch.py 增加 test_export。混合竖屏静音和横屏有声，检查输出画布、声音与时长。
-- [ ] 运行 `python -m pytest tests/test_batch.py -k test_export -q`，确认现有实现未满足断言。
-- [ ] 来源映射按片段取值，统一画布、采样率、声道，复用转场和质检。
-- [ ] 复跑上述命令，确认通过后检查 `git diff --check` 并提交该阶段文件。
+- [x] 在 tests/test_batch.py 增加 test_export。混合竖屏静音和横屏有声，检查输出画布、声音与时长。
+- [x] 运行 `python -m pytest tests/test_batch.py -k test_export -q`，确认现有实现未满足断言。
+- [x] 来源映射按片段取值，统一画布、采样率、声道，复用转场和质检。
+- [x] 复跑上述命令，确认通过后检查 `git diff --check` 并提交该阶段文件。
 
 ### P6 回归
 

@@ -90,18 +90,47 @@ def export_clips(source, clips, directory, transitions=None):
     clips = list(clips)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
+    multi = isinstance(source, dict)
+    audio = {}
+    scale = 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
+    if multi:
+        for clip in clips:
+            sid = clip['source_id']
+            if sid in audio:
+                continue
+            reader = imageio_ffmpeg.read_frames(str(source[sid]))
+            try:
+                info = next(reader)
+            finally:
+                reader.close()
+            if not audio:
+                width, height = (v - v % 2 for v in info['size'])
+                scale = (f'scale={width}:{height}:force_original_aspect_ratio=decrease:'
+                         f'force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2')
+            audio[sid] = bool(info.get('audio_codec'))
+    include_audio = any(audio.values())
     parts = []
     for index, clip in enumerate(clips):
         part = directory / f'part-{index:04d}.mp4'
         speed = clip.get('speed', 1)
         if not math.isfinite(speed) or not 0.5 <= speed <= 2:
             raise ValueError('片段速度需在 0.5 到 2 倍之间')
-        run_ffmpeg(['-y', '-ss', clip['start'], '-t', clip['end'] - clip['start'], '-i', source, '-map', '0:v:0', '-map', '0:a:0?',
-                    '-vf', f'setpts=(PTS-STARTPTS)/{speed},scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps=30',
-                    '-af', f'asetpts=PTS-STARTPTS,atempo={speed}',
-                    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
-                    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '48000',
-                    '-t', (clip['end'] - clip['start']) / speed, part])
+        sid = clip.get('source_id')
+        duration = clip['end'] - clip['start']
+        args = ['-y', '-ss', clip['start'], '-t', duration, '-i', source[sid] if multi else source]
+        track = '0:a:0?'
+        if include_audio and not audio[sid]:
+            args.extend(['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'])
+            track = '1:a:0'
+        args.extend(['-map', '0:v:0', '-map', track])
+        if multi and include_audio:
+            args.extend(['-ac', '2'])
+        audio_filter = f'asetpts=PTS-STARTPTS,atempo={speed}'
+        if include_audio:
+            audio_filter += ',apad'
+        run_ffmpeg([*args, '-vf', f'setpts=(PTS-STARTPTS)/{speed},{scale},setsar=1,fps=30',
+                    '-af', audio_filter, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
+                    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '48000', '-t', duration / speed, part])
         parts.append(part)
     edges = _boundaries(clips, transitions)
     assembled = (_transition_parts(parts, clips, edges, directory)
@@ -218,5 +247,7 @@ def output_timeline(clips, transitions=None):
         length = (clip['end'] - clip['start']) / clip.get('speed', 1)
         result.append(dict(id=clip['id'], source_start=clip['start'], source_end=clip['end'],
                            speed=clip.get('speed', 1), output_start=cursor, output_end=cursor + length))
+        if "source_id" in clip:
+            result[-1]["source_id"] = clip["source_id"]
         cursor += length
     return result
