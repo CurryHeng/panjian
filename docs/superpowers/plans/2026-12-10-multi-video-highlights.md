@@ -61,7 +61,7 @@
 
 文件 tests/test_batch.py、README.md。接口 `POST /api/projects/{pid}/analyze`。
 
-- [ ] 在 tests/test_batch.py 增加 test_analysis。无模型候选时断言 no_candidates，追加分析保留原片段。
-- [ ] 运行 `python -m pytest tests/test_batch.py -k test_analysis -q`，确认现有实现未满足断言。
-- [ ] 运行 python -m pytest -q、node --test tests/*.cjs，真实双源浏览器走查并检查 1440/650 布局。
-- [ ] 复跑上述命令，确认通过后检查 `git diff --check` 并提交该阶段文件。
+- [x] 在 tests/test_batch.py 增加 test_analysis。无模型候选时断言 no_candidates，追加分析保留原片段。
+- [x] 运行 `python -m pytest tests/test_batch.py -k test_analysis -q`，确认现有实现未满足断言。
+- [x] 运行 python -m pytest -q、node --test tests/*.cjs，真实双源浏览器走查并检查 1440/650 布局。
+- [x] 复跑上述命令，确认通过后检查 `git diff --check` 并提交该阶段文件。
