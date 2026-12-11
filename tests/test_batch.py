@@ -126,3 +126,16 @@ def test_analysis(tmp_path):
         result = wait(client,client.post(url+'/analyze?append=true').json())
         assert result['status'] == 'analyzed'
         assert client.get(url).json()['clips'][0]['id'] == 'x'
+
+
+def test_shared_budget_prefers_new_sources_before_repeats():
+    from app.multisource import select_batch
+    sources = [dict(source_id=k) for k in 'abc']
+    plans = {}
+    for sid, windows in {'a': [(0, 10, .47)], 'b': [(0, 13, .61), (44, 92, .59)],
+                         'c': [(24, 45, .55)]}.items():
+        plans[sid] = dict(clips=[dict(id=sid+str(a), start=a, end=b) for a,b,_ in windows],
+                          candidates=[dict(start=a, end=b, score=v) for a,b,v in windows])
+    result = select_batch(sources, plans, 90)
+    assert [c['source_id'] for c in result['clips']] == ['a', 'b', 'c']
+    assert result['estimated_duration'] == 44

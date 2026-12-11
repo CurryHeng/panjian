@@ -110,3 +110,6 @@
 .clip-source,#batch-progress{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 #batch-progress:not(:empty){margin-bottom:16px;white-space:pre-line}
 .clip-source{margin-bottom:6px}
+
+#combined-output{padding-bottom:24px;margin-bottom:24px;border-bottom:1px solid var(--line)}
+#combined-player video{display:block;margin-bottom:10px;background:var(--bg)}

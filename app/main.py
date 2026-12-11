@@ -489,6 +489,10 @@ def create_app(data_dir=None):
                                        transition_motion=motion)
                         write(project_path(project['id']), current)
                 project = dict(project, clips=clips, transitions=transitions)
+            if 'sources' in project:
+                job['included'] = len({c['source_id'] for c in project['clips']})
+                job['total'] = len(project['sources'])
+                job['segments'] = len(project['clips'])
             job.update(stage='encoding')
             write(path, job)
             transitions = project.get('transitions')
@@ -577,7 +581,8 @@ def create_app(data_dir=None):
     @app.get('/api/projects/{pid}/exports')
     def list_exports(pid: str):
         read(project_path(pid))
-        return [j for p in exports.glob('*/job.json') if (j := read(p))['project_id'] == pid]
+        paths = sorted(exports.glob('*/job.json'), key=lambda p: p.stat().st_mtime_ns)
+        return [j for p in paths if (j := read(p))['project_id'] == pid]
 
     @app.get('/api/exports/{jid}')
     def download(jid: str):

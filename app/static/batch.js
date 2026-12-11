@@ -18,6 +18,7 @@ function sourceLabel(clip) {
 function showSources() {
   const items = project?.sources;
   $('source-tools').hidden = !project;
+  $('combined-output').hidden = !items || $('result').hidden;
   for (const id of ['sources','remove-source','regenerate']) {
     $(id).hidden = !items?.length;
     $(id).disabled = busy;
@@ -76,6 +77,7 @@ function targetSeconds() {
 }
 async function importBatch(files, append = false) {
   if (busy || !files.length) return;
+  if (append && clips.length && !confirm('将所有原片一起筛选并生成一条新集锦，替换当前选段和转场。之前导出的成片仍可下载。继续吗？')) return;
   if (!append && dirty && !confirm('当前有未保存的修改，仍要新建混剪项目吗？')) return;
   busy = true; status();
   uploadErrors = [];
@@ -95,7 +97,7 @@ async function importBatch(files, append = false) {
         imported++;
       } catch (error) { uploadErrors.push(file.name+' · '+error.message); }
     }
-    if (imported) await api(url+'/analyze?append='+append+'&target='+target,{method:'POST'});
+    if (imported) await api(url+'/analyze?target='+target,{method:'POST'});
     const errors = uploadErrors;
     await refreshProjects(batch.id);
     await openProject(batch.id);

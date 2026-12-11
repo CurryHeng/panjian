@@ -133,7 +133,19 @@ function addDownload(job) {
   $('downloads').prepend(a);
   $('download-options').hidden = false;
   $('choose-location').onclick = () => chooseLocation(job);
-  $('result').hidden = false; $('result').src = job.download_url;
+  const combined = Boolean(project.sources);
+  const result = $('result');
+  if (combined) {
+    $('combined-player').append(result);
+    $('combined-info').textContent = job.included ?
+      `${job.included} / ${job.total} 条素材入选 · ${job.segments} 个片段` : '已导出版本';
+    $('combined-download').href = job.download_url;
+    $('combined-download').onclick = () => { $('combined-download').download = safeDownloadName(); };
+  } else {
+    $('result-home').after(result);
+  }
+  $('combined-output').hidden = !combined;
+  result.hidden = false; result.src = job.download_url;
 }
 async function save() {
   validateMusicFields();

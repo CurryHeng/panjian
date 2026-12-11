@@ -40,7 +40,23 @@ def select_batch(sources, plans, target):
     ranked = sorted((r for r in rows if r['score'] is not None),
                     key=lambda r: (-r['score'], position(r['clip'])))
     chosen = []
+    # Reserve a first pass for distinct sources. If a long candidate cannot fit,
+    # a shorter candidate from that same source may still enter this pass.
+    represented = set()
+    repeats = []
     for row in ranked:
+        sid = row['clip']['source_id']
+        if sid in represented:
+            repeats.append(row)
+            continue
+        trial = sorted(chosen + [row['clip']], key=position)
+        if len(chosen) < 100 and measure(trial)[1] <= target + 1e-8:
+            chosen = trial
+            represented.add(sid)
+            row['decision'] = 'selected'
+        else:
+            row['decision'] = 'clip_limit' if len(chosen) >= 100 else 'over_budget'
+    for row in repeats:
         if len(chosen) >= 100:
             row['decision'] = 'clip_limit'
             continue
@@ -54,6 +70,6 @@ def select_batch(sources, plans, target):
         ranked[0]['decision'] = 'keep_whole'
         chosen = [ranked[0]['clip']]
     edges, duration = measure(chosen)
-    return dict(schema_version=4, strategy='global_motion', sources=sources, plans=plans,
+    return dict(schema_version=4, strategy='global_motion_diverse', sources=sources, plans=plans,
                 target=target, decisions=rows, clips=chosen, transitions=edges,
                 estimated_duration=duration, semantic_event_verified=False)
