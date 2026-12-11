@@ -43,10 +43,10 @@
 
 文件 app/static/index.html、app/static/batch.js、app/static/app.js、app/static/transitions.js、app/static/mix-preview.js。接口 `sourceUrl(clip)`。
 
-- [ ] 在 tests/test_batch.py 增加 test_ui。确认多选输入、来源控件和跨源预览，禁止跨源合并。
-- [ ] 运行 `python -m pytest tests/test_batch.py -k test_ui -q`，确认现有实现未满足断言。
-- [ ] 扩展多源分支，预览切换等待元数据，原片时间轴只画当前来源。
-- [ ] 复跑上述命令，确认通过后检查 `git diff --check` 并提交该阶段文件。
+- [x] 在 tests/test_batch.py 增加 test_ui。确认多选输入、来源控件和跨源预览，禁止跨源合并。
+- [x] 运行 `python -m pytest tests/test_batch.py -k test_ui -q`，确认现有实现未满足断言。
+- [x] 扩展多源分支，预览切换等待元数据，原片时间轴只画当前来源。
+- [x] 复跑上述命令，确认通过后检查 `git diff --check` 并提交该阶段文件。
 
 ### P5 编码
 

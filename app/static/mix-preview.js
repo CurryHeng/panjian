@@ -88,6 +88,8 @@
     const target = locate(plan,seconds);
     if (!target) return;
     position = target.position; index = target.index; clock(); gains();
+    const source = sourceUrl(plan[index]);
+    if (video.getAttribute('src') !== source) video.src = source;
     video.playbackRate = plan[index].speed; video.preservesPitch = true;
     try {
       const seeks = [seek(video,target.source,signal)];
@@ -125,14 +127,12 @@
   }
   function prepare() {
     validateMusicFields();
-    if (clips.some(c => !validRange(c.start,c.end))) throw new Error('请先修正片段范围');
+    if (clips.some(c => !validRange(c.start,c.end,c))) throw new Error('请先修正片段范围');
     plan = planClips(clips,transitionRows()); mix = readMix();
     track = mix.music_id ? musicTracks.find(t => t.id === mix.music_id) : null;
     const nextKey = editKey();
     if (key !== nextKey) position = 0;
     key = nextKey; slider.max = total();
-    const source = `/api/projects/${project.id}/source`;
-    if (video.getAttribute('src') !== source) video.src = source;
     if (track && audio.getAttribute('src') !== track.url) audio.src = track.url;
     audio.loop = true; audio.playbackRate = 1;
     controls(); clock();

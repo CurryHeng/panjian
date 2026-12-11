@@ -19,11 +19,20 @@
     <p class="sub">让每一次配合，值得回看。选择完整回合，保留场上故事，剪出你的运动集锦。</p>
   </div>
   <section class="import-bar">
-    <div class="import-text"><strong>上传比赛视频<br>自动生成精彩集锦</strong><p>MP4 / MOV / MKV / WebM / AVI / M4V · 单文件最大 2 GiB</p></div>
-    <label class="button primary" id="upload-label">上传并生成集锦 →<input id="file" type="file" accept="video/*,.mkv,.m4v" hidden></label>
+    <div class="import-text"><strong>上传比赛视频（可多选）<br>自动生成精彩集锦</strong><p>MP4 / MOV / MKV / WebM / AVI / M4V · 单文件最大 2 GiB</p></div>
+    <label class="duration-field">多视频目标时长 <input id="target-seconds" type="number" min="1" step="1" value="60"> 秒</label>
+    <label class="button primary" id="upload-label">上传并生成集锦 →<input id="file" multiple type="file" accept="video/*,.mkv,.m4v" hidden></label>
   </section>
 </section>
-<div class="project-picker"><label for="projects">当前素材</label><select id="projects"><option value="">还没有素材，请先导入视频</option></select><span id="metadata"></span></div>
+<div class="project-picker"><label for="projects">当前项目</label><select id="projects"><option value="">还没有素材，请先导入视频</option></select><span id="metadata"></span></div>
+<section id="source-tools" aria-label="项目素材" hidden>
+  <label for="sources">原片</label><select id="sources"></select>
+  <button id="append" class="button secondary">追加素材</button>
+  <input id="append-files" type="file" multiple accept="video/*,.mkv,.m4v" hidden>
+  <button id="remove-source" class="button secondary">移除原片</button>
+  <button id="regenerate" class="button secondary">重新筛选并生成</button>
+</section>
+<div id="batch-progress" role="status"></div>
 <div class="workspace">
 <section class="viewer">
   <div class="section-heading"><h2>素材预览</h2><span id="source-name">等待导入</span></div>
@@ -90,4 +99,4 @@
 </div>
 <div id="notice" role="status" aria-live="polite"></div>
 <footer>集锦基于人物和画面运动推荐，可在生成后调整选段。 · 题图：Jeffrey F Lin / Unsplash</footer>
-</main><script src="/static/transitions.js"></script><script src="/static/app.js"></script><script src="/static/mix-preview.js"></script></body></html>
+</main><script src="/static/transitions.js"></script><script src="/static/app.js"></script><script src="/static/batch.js"></script><script src="/static/mix-preview.js"></script></body></html>
