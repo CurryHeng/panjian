@@ -12,7 +12,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8765
 ```
 
-浏览器打开 http://127.0.0.1:8765 。依赖已安装时，也可执行 `powershell -ExecutionPolicy Bypass -File .\start.ps1`（使用 PATH 中的 Python）。停止服务按 Ctrl+C；若正在导出，将等待当前任务结束。首次安装 imageio-ffmpeg 包会下载内含的视频工具，无需额外配置 FFmpeg。
+浏览器打开 [盘见首页](http://127.0.0.1:8765/)，点击「进入工作台」后上传视频。也可以直接打开[剪辑工作台](http://127.0.0.1:8765/workspace)。点击左上角品牌或「返回首页」可回到封面。依赖已安装时，也可执行 `powershell -ExecutionPolicy Bypass -File .\start.ps1`（使用 PATH 中的 Python）。停止服务按 Ctrl+C；若正在导出，将等待当前任务结束。首次安装 imageio-ffmpeg 包会下载内含的视频工具，无需额外配置 FFmpeg。
 
 ## 操作
 
