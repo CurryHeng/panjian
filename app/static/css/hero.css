@@ -1,4 +1,4 @@
-/* 首屏：大字裁切排版 + 荧光色块 + 上传区 */
+/* 首屏：大字裁切排版 + 荧光色块 + 工作台入口 */
 .hero{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,.8fr);gap:0;margin:0 -40px;border-bottom:1px solid var(--line);position:relative;overflow:hidden}
 .hero-copy{padding:56px 40px 44px;position:relative;z-index:1}
 .eyebrow{font-size:12px;letter-spacing:4px;font-weight:800;color:var(--lime);margin-bottom:18px}
@@ -7,9 +7,39 @@
 .hero h1 .l2{color:var(--ink);background:var(--lime);display:inline-block;padding:0 .12em;margin:.04em 0}
 .hero h1 i{font-style:normal;color:var(--lime)}
 .sub{max-width:520px;margin:26px 0 0;font-size:15px;color:var(--muted);border-left:4px solid var(--lime);padding-left:14px}
-.import-bar{position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:22px;padding:40px;min-height:340px;border-left:1px solid var(--line);overflow:hidden;isolation:isolate}
-.import-bar:after{content:"";position:absolute;inset:0;z-index:-2;background:url(/static/img/frisbee-lin.jpg) 40% center/cover;filter:grayscale(1) contrast(1.25) brightness(.55)}
-.import-bar:before{content:"";position:absolute;inset:0;z-index:-1;background:url(/static/img/speedlines.svg) right top/70% 50% no-repeat,linear-gradient(180deg,#0a0a0a22,#0a0a0aee);pointer-events:none}.import-text,.import-bar .button{position:relative}
-.import-bar strong{font:400 30px/1.1 var(--display);letter-spacing:1px;display:block}
-.import-bar p{margin:10px 0 0;font-size:12px;color:var(--muted)}
-.import-bar .button{font-size:16px;padding:16px 22px}
+.cover-entry{position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:22px;padding:40px;min-height:340px;border-left:1px solid var(--line);overflow:hidden;isolation:isolate}
+.cover-entry:after{content:"";position:absolute;inset:0;z-index:-2;background:url(/static/img/frisbee-lin.jpg) 40% center/cover;filter:grayscale(1) contrast(1.25) brightness(.48)}
+.cover-entry:before{content:"";position:absolute;inset:0;z-index:-1;background:url(/static/img/speedlines.svg) right top/70% 50% no-repeat;pointer-events:none}.cover-text,.cover-entry .button{position:relative}
+.cover-entry strong{font:400 30px/1.1 var(--display);letter-spacing:1px;display:block}
+.cover-entry p{margin:10px 0 0;font-size:12px;color:var(--muted)}
+.cover-entry .button{font-size:16px;padding:16px 22px}
+
+.landing{min-height:100svh;display:flex;flex-direction:column}
+.landing main{flex:1;display:grid;width:100%;padding-bottom:0}
+.landing .nav,.cover-entry .button{text-decoration:none}
+.hero-copy{align-self:center}
+@media(max-width:1100px){
+  .hero{margin:0 -24px;grid-template-columns:1fr;grid-template-rows:auto 1fr}
+  .hero-copy{padding:40px 24px 28px}
+  .cover-entry{min-height:240px;border-left:0;border-top:1px solid var(--line);padding:28px 24px}
+}
+@media(max-height:800px) and (min-width:1101px){
+  .hero-copy{padding-block:24px}
+  .hero h1{font-size:min(9.5vw,15svh)}
+}
+
+/* 工作台入口 */
+.home-link{white-space:nowrap;text-decoration:none;font-weight:800}
+.home-link:hover{color:var(--lime)}
+.import-bar{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:26px 0;border-bottom:1px solid var(--line)}
+.import-text strong{font-size:20px}
+.import-text p{margin:6px 0 0;font-size:12px;color:var(--muted)}
+.import-bar .button{flex-shrink:0}
+@media(max-width:900px){
+  .topbar .top-meta{display:none}
+  .home-link{margin-left:auto}
+}
+@media(max-width:700px){
+  .import-bar{align-items:stretch;flex-direction:column}
+  .import-text strong{font-size:17px}
+}

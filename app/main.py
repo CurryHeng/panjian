@@ -419,6 +419,10 @@ def create_app(data_dir=None):
 
     @app.get('/')
     def index():
+        return FileResponse(BASE / 'static' / 'landing.html')
+
+    @app.get('/workspace')
+    def workspace():
         return FileResponse(BASE / 'static' / 'index.html')
 
     app.mount('/static', StaticFiles(directory=BASE / 'static', check_dir=False), name='static')
