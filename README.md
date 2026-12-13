@@ -119,3 +119,7 @@ pytest 的 basetemp 应使用本项目内专门用于测试的目录，测试框
 任务接口返回 `quality_status` 和 `quality_url`，可查看具体结果；旧导出没有报告。
 技术提示不会自动改动用户混音；检查超时会记为未完成，损坏文件或缺少预期配乐音轨则导出失败。
 这不包含动作精彩度、音乐版权、真峰值或 LUFS 的自动判断。借鉴范围见 [适度采纳说明](docs/openmontage-adoption.md)。
+
+## 封面图片
+
+飞盘比赛题图由 Jeffrey F Lin 拍摄，来自 Unsplash。
