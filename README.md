@@ -12,7 +12,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8765
 ```
 
-浏览器打开 http://127.0.0.1:8765 。依赖已安装时，也可执行 `powershell -ExecutionPolicy Bypass -File .\start.ps1`（使用 PATH 中的 Python）。停止服务按 Ctrl+C；若正在导出，将等待当前任务结束。首次安装 imageio-ffmpeg 包会下载内含的视频工具，无需额外配置 FFmpeg。
+浏览器打开 [盘见首页](http://127.0.0.1:8765/)，点击「进入工作台」后上传视频。也可以直接打开[剪辑工作台](http://127.0.0.1:8765/workspace)。点击左上角品牌或「返回首页」可回到封面。依赖已安装时，也可执行 `powershell -ExecutionPolicy Bypass -File .\start.ps1`（使用 PATH 中的 Python）。停止服务按 Ctrl+C；若正在导出，将等待当前任务结束。首次安装 imageio-ffmpeg 包会下载内含的视频工具，无需额外配置 FFmpeg。
 
 ## 操作
 
@@ -131,6 +131,12 @@ pytest 的 basetemp 应使用本项目内专门用于测试的目录，测试框
 `PANJIAN_TURN_PLAN=0` 回退旧选段；`PANJIAN_SPEED_RAMP=0` 关闭新计划的默认分段变速。
 设置后重启服务，新自动任务生效，旧项目保持原样。混剪预览支持分段速度，
 单段原片预览仍使用整段倍率；修改自动区间前可点击「恢复整段速度」。
+短叠化等转场以分段变速后的时长计算。混剪预览和卡点建议计入转场交叠，
+转场的画面效果和现场声交叉淡化可在导出成片中查看。
 实现细节、真实对比、来源和多视频风险见 [回合剪辑验证](docs/turn-plan-verification.md)。
 
 可选研发工具：[独立标注与评估](docs/annotation-evaluation.md)。运行服务后访问 `/static/review.html`，不影响自动出片。
+
+## 封面图片
+
+飞盘比赛题图由 Jeffrey F Lin 拍摄，来自 Unsplash。

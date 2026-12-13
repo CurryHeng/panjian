@@ -4,11 +4,13 @@ import re
 import subprocess
 
 import imageio_ffmpeg
+from app.media import transition_boundaries
 from app.speed import clip_duration, speed_sections
 
 
-def inspect_export(path, clips, *, expect_audio=False, timeout=180):
-    expected = sum(clip_duration(c) for c in clips)
+def inspect_export(path, clips, *, expect_audio=False, timeout=180, transitions=None):
+    clips = list(clips)
+    expected = sum(map(clip_duration, clips)) - sum(overlap for _, overlap in transition_boundaries(clips, transitions))
     report = {
         'schema_version': 1, 'status': 'passed',
         'expected_duration': expected, 'checks': [],

@@ -33,3 +33,15 @@ test('piecewise slow-fast timing matches source positions without flattening the
  near(locate(plan,1).source,10.5);near(locate(plan,2).source,11);near(locate(plan,2.5).source,12);
  assert.throws(()=>planClips([{start:0,end:2,speed_plan:[{start:1,end:2,speed:1}]}]));
 });
+
+test('the next clip is already inside its first speed section after a transition', () => {
+  const plan = planClips([
+    {start: 0, end: 2},
+    {start: 10, end: 12, speed_plan: [
+      {start: 10, end: 11, speed: 0.5}, {start: 11, end: 12, speed: 2},
+    ]},
+  ], [{duration: 0.3}]);
+  near(plan[1].outputStart, 1.7);
+  near(plan[1].outputEnd, 4.2);
+  near(locate(plan, 2).source, 10.15);
+});

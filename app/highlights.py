@@ -6,6 +6,9 @@ import uuid
 import os
 from app.backtrack import apply_backtrack
 
+from app.motion import motion_score, player_boxes
+
+import cv2
 import imageio_ffmpeg
 import numpy as np
 import onnxruntime as ort
@@ -26,13 +29,13 @@ def detector():
 
 def frame_scores(source, disc_observations=None):
     network = detector()
-    class_outputs = [item.name for item in network.get_outputs() if item.shape[-1] == 80]
     mean = np.array([103.53, 116.28, 123.675], dtype=np.float32)
     std = np.array([57.375, 57.12, 58.395], dtype=np.float32)
     command = [imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-loglevel', 'error', '-i', str(source),
                '-an', '-vf', 'fps=2,scale=416:416:force_original_aspect_ratio=decrease,pad=416:416:(ow-iw)/2:(oh-ih)/2',
                '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']
     previous = None
+    previous_boxes = []
     scores = []
     size = 416 * 416 * 3
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
@@ -40,14 +43,16 @@ def frame_scores(source, disc_observations=None):
             while data := process.stdout.read(size):
                 frame = np.frombuffer(data, dtype=np.uint8).reshape(416, 416, 3)
                 tensor = ((frame - mean) / std).transpose(2, 0, 1)[None]
-                outputs = network.run(class_outputs, {network.get_inputs()[0].name: tensor})
+                outputs = network.run(None, {network.get_inputs()[0].name: tensor})
+                classes = [output for output in outputs if output.shape[-1] == 80]
                 if disc_observations is not None:
-                    confidence = max(float(output[0, :, 29].max()) for output in outputs)
+                    confidence = max(float(output[0, :, 29].max()) for output in classes)
                     disc_observations.append(dict(time=len(scores)/2,confidence=confidence,source='detected',visible=confidence>=0.35))
-                person = max(float(output[0, :, 0].max()) for output in outputs)
-                small = frame[::8, ::8].astype(np.int16)
-                movement = 0 if previous is None else np.abs(small - previous).mean()
-                previous = small
+                person = max(float(output[0, :, 0].max()) for output in classes)
+                boxes = player_boxes(outputs)
+                gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
+                movement = 0 if previous is None else motion_score(previous, gray, previous_boxes, boxes)
+                previous, previous_boxes = gray, boxes
                 scores.append((person, movement, person * (0.25 + min(movement / 30, 1))))
         finally:
             process.stdout.close()
@@ -59,27 +64,31 @@ def frame_scores(source, disc_observations=None):
 def build_plan(source, duration):
     from app.turns import split_turns, plan_from_turns, proxy_events
     if os.environ.get('PANJIAN_TURN_PLAN','1') == '0':
-        return plan_from_scores(frame_scores(source),duration,backtrack_enabled=os.environ.get('PANJIAN_START_BACKTRACK','1')!='0')
-    observations=[]
-    frames=frame_scores(source, observations)
-    # Disc absence is uncertainty, never a landing or turnover event.
-    uncertain=[];begin=None
-    for i,obs in enumerate(observations+[dict(visible=True)]):
-        if not obs['visible'] and begin is None:begin=i/2
-        if obs['visible'] and begin is not None:
-            uncertain.append(dict(start=begin,end=min(duration,i/2),source='proxy',kind='disc_unobserved',
-                                  reason='未检出飞盘，盘可能在画外或检测漏失，不据此结束回合'))
-            begin=None
-    events=proxy_events(frames,duration)
-    turns=split_turns(events,duration,uncertain)
-    plan=plan_from_turns(turns,duration,frames,speed_ramp=os.environ.get('PANJIAN_SPEED_RAMP','1')!='0')
-    from app.evaluation import fingerprint
-    plan['source_sha256']=fingerprint(source)
-    plan['disc_evidence']=dict(source='detected',class_index=29,threshold=0.35,sampled_frames=len(observations),
-                               detected_frames=sum(o['visible'] for o in observations),
-                               longest_no_detection_seconds=max((u['end']-u['start'] for u in uncertain),default=0),
-                               recall=None,recall_reason='没有独立可见性标注，检出覆盖不等于召回率',
-                               boundary_mode='activity_proxy',observations=observations)
+        frames = frame_scores(source)
+        plan = plan_from_scores(frames, duration, backtrack_enabled=os.environ.get('PANJIAN_START_BACKTRACK', '1') != '0')
+    else:
+        observations=[]
+        frames=frame_scores(source, observations)
+        # Disc absence is uncertainty, never a landing or turnover event.
+        uncertain=[];begin=None
+        for i,obs in enumerate(observations+[dict(visible=True)]):
+            if not obs['visible'] and begin is None:begin=i/2
+            if obs['visible'] and begin is not None:
+                uncertain.append(dict(start=begin,end=min(duration,i/2),source='proxy',kind='disc_unobserved',
+                                      reason='未检出飞盘，盘可能在画外或检测漏失，不据此结束回合'))
+                begin=None
+        events=proxy_events(frames,duration)
+        turns=split_turns(events,duration,uncertain)
+        plan=plan_from_turns(turns,duration,frames,speed_ramp=os.environ.get('PANJIAN_SPEED_RAMP','1')!='0')
+        from app.evaluation import fingerprint
+        plan['source_sha256']=fingerprint(source)
+        plan['disc_evidence']=dict(source='detected',class_index=29,threshold=0.35,sampled_frames=len(observations),
+                                   detected_frames=sum(o['visible'] for o in observations),
+                                   longest_no_detection_seconds=max((u['end']-u['start'] for u in uncertain),default=0),
+                                   recall=None,recall_reason='没有独立可见性标注，检出覆盖不等于召回率',
+                                   boundary_mode='activity_proxy',observations=observations)
+    plan['motion_method'] = 'player_area_camera_compensated_v1'
+    plan['transition_motion'] = [round(float(row[1]), 2) for row in frames]
     return plan
 
 
@@ -124,7 +133,7 @@ def plan_from_scores(frames, duration, backtrack_enabled=True):
     for i, (start, end, reasons) in enumerate(merged, 1):
         notes = []
         if 'model' in reasons:
-            notes.append('人物与运动量推荐，前后各留至多2秒')
+            notes.append('人物框内运动量推荐（按人物大小归一化，尝试补偿镜头运动），前后各留至多2秒')
         if 'recording_habit_tail' in reasons:
             notes.append('含原片末尾10秒（不足10秒取全片），按拍摄习惯保留，非精彩识别结论')
         clip = dict(id=uuid.uuid4().hex, start=start, end=end,

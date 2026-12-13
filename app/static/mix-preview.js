@@ -1,11 +1,12 @@
 /* Independent preview transport; existing source editing and export remain intact. */
 (() => {
   'use strict';
-  function planClips(items) {
+  function planClips(items, transitions = []) {
     let cursor = 0;
-    return items.map(c => {
+    return items.map((c,i) => {
       const speed = c.speed ?? 1;
       if (![c.start,c.end,speed].every(Number.isFinite) || c.start < 0 || c.end <= c.start || speed < 0.5 || speed > 2) throw new Error('请先修正片段范围和速度');
+      cursor -= transitions[i-1]?.duration || 0;
       const sections = c.speed_plan?.length ? c.speed_plan.map(s => ({...s,speed:s.speed*speed})) : [{start:c.start,end:c.end,speed}];
       let sourceCursor = c.start;
       for (const section of sections) {
@@ -41,10 +42,14 @@
   let plan = [], mix = null, track = null, key = '', active = false, changing = false;
   let position = 0, index = 0, controller = null, frame = 0, lastSync = 0;
   const total = () => plan.at(-1)?.outputEnd || 0;
-  const editKey = () => JSON.stringify([project?.id,clips,readMix()]);
+  const editKey = () => JSON.stringify([project?.id,clips,manualSelections(),readMix()]);
   function clock() {
     slider.value = position;
     $('mix-clock').textContent = `${time(position)} / ${time(total())}`;
+  }
+  function playingMessage() {
+    const overlap = plan.some((clip, i) => i > 0 && clip.outputStart < plan[i - 1].outputEnd);
+    return `正在预览第 ${index + 1} / ${plan.length} 段${overlap ? '，已计入转场时长，转场效果见成片' : ''}`;
   }
   function controls() {
     const available = Boolean(project && clips.length && !busy);
@@ -109,7 +114,7 @@
         await Promise.all([video.play(),...(track ? [audio.play()] : [])]);
         if (signal.aborted) return;
         if (!active) { video.pause(); audio.pause(); return; }
-        $('mix-state').textContent = `正在预览第 ${index+1} / ${plan.length} 段`;
+        $('mix-state').textContent = playingMessage();
         frame = requestAnimationFrame(tick);
       }
     } catch (error) { if (!signal.aborted) fail(error); }
@@ -139,7 +144,7 @@
   function prepare() {
     validateMusicFields();
     if (clips.some(c => !validRange(c.start,c.end))) throw new Error('请先修正片段范围');
-    plan = planClips(clips); mix = readMix();
+    plan = planClips(clips,transitionRows()); mix = readMix();
     track = mix.music_id ? musicTracks.find(t => t.id === mix.music_id) : null;
     const nextKey = editKey();
     if (key !== nextKey) position = 0;
@@ -166,7 +171,7 @@
     if (active) { audio.pause(); if (!changing) $('mix-state').textContent = '画面缓冲中，配乐已同步暂停…'; }
   });
   video.addEventListener('playing',() => {
-    if (active && !changing) $('mix-state').textContent = `正在预览第 ${index+1} / ${plan.length} 段`;
+    if (active && !changing) $('mix-state').textContent = playingMessage();
     if (active && !changing && track) {
       audio.currentTime = musicPosition(position,mix.start,track.duration);
       const current = controller;
@@ -190,12 +195,6 @@
   document.addEventListener('visibilitychange',() => { if (document.hidden && active) pause('切到后台，预览已暂停。'); });
   window.addEventListener('pagehide',() => pause());
   function refreshRampEditor() {
-    if (clips.some(c => c.speed_plan?.length)) {
-      try {
-        const rows=planClips(clips), label=`共 ${(rows.at(-1)?.outputEnd || 0).toFixed(1)} 秒`;
-        if ($('total').textContent!==label) $('total').textContent=label;
-      } catch (_) { /* Invalid edits are rejected by preview/save; keep editing possible. */ }
-    }
     document.querySelectorAll('.clip').forEach((card,i) => {
       const clip=clips[i]; if (!clip?.speed_plan?.length) return;
       for (const action of ['extend','merge']) {
@@ -212,7 +211,6 @@
     });
   }
   new MutationObserver(refreshRampEditor).observe($('clips'),{childList:true,subtree:true});
-  new MutationObserver(refreshRampEditor).observe($('total'),{childList:true});
   new MutationObserver(refreshRampEditor).observe($('save'),{attributes:true,attributeFilter:['disabled']});
   refreshRampEditor();
   controls();

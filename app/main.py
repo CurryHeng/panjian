@@ -6,6 +6,7 @@ import subprocess
 import logging
 import os
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -25,6 +26,7 @@ import imageio_ffmpeg
 from app.highlights import build_plan, NoHighlights
 from app.quality import inspect_export
 from app.speed import speed_sections
+from app.transitions import Effect, plan_transitions
 
 BASE = Path(__file__).resolve().parent
 MAX_UPLOAD = 2 * 1024 ** 3
@@ -63,7 +65,14 @@ class MusicMix(BaseModel):
     fade_out: float = Field(default=1.5, ge=0, le=10)
 
 
+class TransitionChoice(BaseModel):
+    left: str = Field(min_length=1, max_length=80)
+    right: str = Field(min_length=1, max_length=80)
+    override: Effect | None = None
+
+
 class Selections(BaseModel):
+    transitions: list[TransitionChoice] | None = Field(default=None, max_length=99)
     clips: list[Clip] = Field(max_length=100)
     mix: MusicMix | None = None
 
@@ -91,7 +100,15 @@ def create_app(data_dir=None):
         with lock:
             temp = path.with_suffix('.tmp')
             temp.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False), encoding='utf-8')
-            temp.replace(path)
+            # Windows may briefly hold a file open during a background scan.
+            for attempt in range(5):
+                try:
+                    temp.replace(path)
+                    break
+                except PermissionError as exc:
+                    if getattr(exc, 'winerror', None) not in (5, 32, 33) or attempt == 4:
+                        raise
+                    time.sleep(0.02 * (attempt + 1))
 
     def identifier(value):
         if len(value) != 32 or any(c not in '0123456789abcdef' for c in value):
@@ -312,6 +329,10 @@ def create_app(data_dir=None):
             if selection.mix is not None:
                 validate_mix(selection.mix)
                 project['mix'] = selection.mix.model_dump()
+            choices = project.get('transitions', [])
+            if selection.transitions is not None:
+                choices = [item.model_dump() for item in selection.transitions]
+            project['transitions'] = plan_transitions(clips, project.get('transition_motion'), choices)
             project['clips'] = clips
             write(path, project)
             return project
@@ -326,33 +347,38 @@ def create_app(data_dir=None):
                 job.update(stage='analyzing')
                 write(path, job)
                 plan = build_plan(source, project['duration'])
-                write(path.parent / 'edit-plan.json', plan)
                 clips = plan['clips']
+                motion = plan.pop('transition_motion', [])
+                transitions = plan_transitions(clips, motion)
+                plan['transitions'] = transitions
+                write(path.parent / 'edit-plan.json', plan)
                 if not clips:
                     raise NoHighlights('没有完整候选回合满足成片时间预算；可手动选段。不是识别到比赛没有精彩动作。')
                 with lock:
                     current = read(project_path(project['id']))
                     if not current['clips'] and current['selection_mode'] == 'manual':
-                        current.update(clips=clips, selection_mode='automatic')
+                        current.update(clips=clips, selection_mode='automatic', transitions=transitions,
+                                       transition_motion=motion)
                         write(project_path(project['id']), current)
-                project = dict(project, clips=clips)
+                project = dict(project, clips=clips, transitions=transitions)
             job.update(stage='encoding')
             write(path, job)
-            output = export_clips(source,
-                                  project['clips'], path.parent)
+            transitions = project.get('transitions')
+            output = export_clips(source, project['clips'], path.parent, transitions=transitions)
             mix = project.get('mix')
             if mix and mix.get('music_id'):
                 job.update(stage='mixing')
                 write(path, job)
                 output = mix_music(output, path.parent / job['music_file'], mix, path.parent)
             write(path.parent / 'render-plan.json', {
-                'schema_version': 2, 'project_id': project['id'],
+                'schema_version': 2, 'project_id': project['id'], 'transitions': transitions or [],
                 'clips': project['clips'], 'mix': mix,
-                'output_timeline': output_timeline(project['clips']),
+                'output_timeline': output_timeline(project['clips'], transitions),
                 'music_name': job.get('music_name'), 'output_duration': probe(output)['duration']})
             job.update(stage='checking')
             write(path, job)
-            quality = inspect_export(output, project['clips'], expect_audio=bool(mix and mix.get('music_id')))
+            quality = inspect_export(output, project['clips'], transitions=transitions,
+                                     expect_audio=bool(mix and mix.get('music_id')))
             write(path.parent / 'quality-report.json', quality)
             job['quality_status'] = quality['status']
             job['quality_url'] = f"/api/jobs/{job['id']}/quality"
@@ -429,6 +455,10 @@ def create_app(data_dir=None):
 
     @app.get('/')
     def index():
+        return FileResponse(BASE / 'static' / 'landing.html')
+
+    @app.get('/workspace')
+    def workspace():
         return FileResponse(BASE / 'static' / 'index.html')
 
     app.mount('/static', StaticFiles(directory=BASE / 'static', check_dir=False), name='static')
