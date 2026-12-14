@@ -87,13 +87,29 @@ def _transition_parts(parts, clips, edges, directory):
     return rendered
 
 
-def _encode_section(source, section, output):
+def _catch_zoom_filter(highlight, section, size):
+    # Evaluate the same smoothstep on source time in both the preview and export.
+    relative = section['start'] - highlight['impact']
+    clock = f'(it+({relative:.9f}))'
+    enter = f'clip(({clock}+0.46)/0.34,0,1)'
+    leave = f'clip(({clock}-0.18)/0.28,0,1)'
+    smooth = lambda u: f'({u}*{u}*(3-2*{u}))'
+    amount = highlight['zoom'] - 1
+    zoom = f"1+{amount:.6f}*({smooth(enter)}-{smooth(leave)})"
+    width, height = (value // 2 * 2 for value in size)
+    x, y = (highlight[axis] for axis in ('x', 'y'))
+    return (f"setpts=PTS-STARTPTS,fps=30,scale=iw*2:ih*2:flags=bicubic,"
+            f"zoompan=z='{zoom}':x='clip(iw*{x:.9f}-iw/(2*zoom),0,iw-iw/zoom)':"
+            f"y='clip(ih*{y:.9f}-ih/(2*zoom),0,ih-ih/zoom)':d=1:s={width}x{height}:fps=30,")
+
+
+def _encode_section(source, section, output, framing=''):
     speed = section['speed']
     duration = section['end'] - section['start']
     length = duration / speed
-    run_ffmpeg(['-y', '-ss', section['start'], '-t', duration, '-i', source,
+    run_ffmpeg(['-y', '-filter_threads', '2', '-ss', section['start'], '-t', duration, '-i', source,
                     '-map', '0:v:0', '-map', '0:a:0?',
-                    '-vf', f'setpts=(PTS-STARTPTS)/{speed},scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps=30,'
+                    '-vf', f'{framing}setpts=(PTS-STARTPTS)/{speed},scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps=30,'
                            f'tpad=stop_mode=clone:stop_duration={min(length, 1):.9f}',
                     '-af', 'asetpts=PTS-STARTPTS,' + atempo_chain(speed) + ',apad',
                     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
@@ -121,13 +137,19 @@ def export_clips(source, clips, directory, transitions=None):
     directory.mkdir(parents=True, exist_ok=True)
     edges = transition_boundaries(clips, transitions)
     with_transitions = any(overlap for _, overlap in edges)
+    size = None
+    if any(clip.get('catch_highlight') for clip in clips):
+        metadata = probe(source)
+        size = metadata['width'], metadata['height']
     parts, durations = [], []
     for i, clip in enumerate(clips):
         sections = speed_sections(clip)
         segment_paths, segment_durations = [], []
         for j, section in enumerate(sections):
             part = directory / f'part-{i:04d}-{j:02d}.mp4'
-            _encode_section(source, section, part)
+            highlight = clip.get('catch_highlight')
+            framing = _catch_zoom_filter(highlight, section, size) if highlight else ''
+            _encode_section(source, section, part, framing)
             segment_paths.append(part)
             segment_durations.append((section['end'] - section['start']) / section['speed'])
         if with_transitions and len(sections) > 1:

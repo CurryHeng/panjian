@@ -8,8 +8,9 @@ function restoreTransitions() {
     .map(r => [pairKey(r.left, r.right), r.override]));
 }
 function editedClipDuration(clip) {
-  const length = clip.speed_plan?.length
-    ? clip.speed_plan.reduce((sum, section) => sum + (section.end - section.start) / section.speed, 0)
+  const plan = clip.catch_highlight ? catchSpeedPlan(clip) : clip.speed_plan;
+  const length = plan?.length
+    ? plan.reduce((sum, section) => sum + (section.end - section.start) / section.speed, 0)
     : clip.end - clip.start;
   return length / (clip.speed ?? 1);
 }

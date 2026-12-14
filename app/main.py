@@ -42,6 +42,15 @@ class SpeedInterval(BaseModel):
     reason: str = Field(default='', max_length=200)
 
 
+class CatchHighlight(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False, extra='forbid')
+    kind: Literal['sky', 'layout']
+    impact: float = Field(ge=0)
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    zoom: float = Field(ge=1.25, le=5)
+
+
 class Clip(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
     id: str = Field(min_length=1, max_length=80)
@@ -51,6 +60,7 @@ class Clip(BaseModel):
     notes: str = Field(default='', max_length=4000)
     speed: float = Field(default=1, ge=0.5, le=2)
     speed_plan: list[SpeedInterval] | None = Field(default=None, max_length=64)
+    catch_highlight: CatchHighlight | None = None
     source: Literal['detected', 'proxy', 'assumed'] | None = None
     turn_ids: list[str] | None = Field(default=None, max_length=200)
 
@@ -315,7 +325,7 @@ def create_app(data_dir=None):
         with lock:
             path = project_path(pid)
             project = read(path)
-            clips = [c.model_dump(exclude={key for key in ('speed','speed_plan','source','turn_ids') if key not in c.model_fields_set})
+            clips = [c.model_dump(exclude={key for key in ('speed','speed_plan','catch_highlight','source','turn_ids') if key not in c.model_fields_set})
                      for c in selection.clips]
             if len({c['id'] for c in clips}) != len(clips):
                 raise HTTPException(422, '片段编号不能重复')

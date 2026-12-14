@@ -1,7 +1,17 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {planClips,locate,musicPosition,musicGain} = require('../app/static/mix-preview.js');
+const {catchFraming} = require('../app/static/catch-highlight.js');
 const near = (a,b) => assert.ok(Math.abs(a-b)<0.00001,`${a} != ${b}`);
+test('a catch plays at 0.3× on contact and restores the full frame afterwards', () => {
+  const catch_highlight = {kind: 'sky', impact: 11, x: 0.9, y: 0.6, zoom: 4};
+  const [clip] = planClips([{start: 10.25, end: 11.85, catch_highlight}]);
+  assert.ok(clip.outputEnd < 5);
+  near(clip.sections[2].speed, 0.3);
+  near(locate([clip], clip.sections[2].outputStart + 0.14 / 0.3).source, 11);
+  assert.deepEqual(catchFraming(catch_highlight, 11), {x: 0.75, y: 0.475, size: 0.25});
+  assert.equal(catchFraming(catch_highlight, 11.8).size, 1);
+});
 test('reordered and mixed-speed clips map output time to the correct source',() => {
   const plan = planClips([{start:90,end:92,speed:0.5},{start:10,end:16,speed:2},{start:0,end:1}]);
   assert.deepEqual(plan.map(c=>[c.outputStart,c.outputEnd]),[[0,4],[4,7],[7,8]]);

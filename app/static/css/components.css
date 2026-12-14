@@ -1,6 +1,13 @@
 /* 预览区、片段标记、片段列表、导出区 */
 .screen{background:#000;position:relative;aspect-ratio:16/9;overflow:hidden;border:1px solid var(--line)}
 .screen video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#mix-crop{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:var(--bg);pointer-events:none}
+#video.catch-focus-active{cursor:crosshair}
+.catch-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:10px}
+.catch-fields label{display:grid;gap:4px;font-size:12px}
+.catch-fields input,.catch-fields select{width:100%;min-width:0}
+.catch-builder .clip-actions{margin-top:10px}
+.catch-builder .button{min-height:36px}
 .screen #empty{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:var(--muted)}
 .screen #empty:before{content:"";position:absolute;inset:0;background:url(/static/img/speedlines.svg) center/cover no-repeat;opacity:.14;z-index:-1}
 .screen #empty{isolation:isolate}

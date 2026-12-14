@@ -2,11 +2,25 @@
 import math
 
 
+def catch_sections(clip, speed):
+    impact = clip['catch_highlight']['impact']
+    start, end = clip['start'], clip['end']
+    if not start + 0.5 <= impact <= end - 0.5:
+        raise ValueError('触盘前后各需保留至少 0.5 秒')
+    cuts = (start, impact - 0.38, impact - 0.14, impact + 0.18, impact + 0.42, end)
+    return [dict(start=a, end=b, speed=rate * speed)
+            for a, b, rate in zip(cuts, cuts[1:], (1, 0.65, 0.3, 0.65, 1))]
+
+
 def speed_sections(clip):
     start,end,base = clip['start'],clip['end'],clip.get('speed',1)
     if not all(math.isfinite(v) for v in (start,end,base)) or start<0 or end<=start or not 0.5<=base<=2:
         raise ValueError('片段起止或速度无效')
     plan=clip.get('speed_plan') or []
+    if clip.get('catch_highlight'):
+        if plan:
+            raise ValueError('接盘高光自带分段变速')
+        return catch_sections(clip, base)
     if not plan:return [dict(start=start,end=end,speed=base)]
     if len(plan)>64:raise ValueError('单片段最多64个变速子区间')
     cursor=start;sections=[]
