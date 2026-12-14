@@ -344,7 +344,7 @@ $('music-file').addEventListener('change', async event => {
 
 
 // Beat suggestions preserve source ranges; modest retiming aligns cuts to audible onsets.
-function beatKey() { return JSON.stringify([project?.id, clips, readMix().music_id, readMix().start]); }
+function beatKey() { return JSON.stringify([project?.id, clips, manualSelections(), readMix().music_id, readMix().start]); }
 function resetBeats() {
   beatSuggestion = null; beatUndo = null;
   $('beat-info').textContent = '分析音乐重音，建议以小幅变速对齐切点。保留动作范围，应用后请观看成片确认。';
@@ -354,20 +354,28 @@ $('beat-analyze').onclick = async () => {
   try {
     validateMusicFields();
     if (clips.some(c => !validRange(c.start, c.end) || !Number.isFinite(c.speed ?? 1) || (c.speed ?? 1) < 0.5 || (c.speed ?? 1) > 2)) throw new Error('请先修正片段范围和速度');
-    const duration = clips.reduce((sum,c) => sum + (c.end-c.start)/(c.speed ?? 1),0);
+    const edges = transitionRows();
+    const duration = clips.reduce((sum,c) => sum + editedClipDuration(c), 0)
+      - edges.reduce((sum, edge) => sum + edge.duration, 0);
     if (duration > 180) throw new Error('当前节拍建议支持 180 秒以内的集锦，请先缩短选段');
     $('beat-info').textContent = '正在分析音乐重音…';
     const mix = readMix(), key = beatKey();
     const data = await api(`/api/music/${mix.music_id}/beats?start=${mix.start}&duration=${Math.min(180,duration+1)}`);
     let cursor = 0, changes = 0;
     const proposed = clips.map((c, i) => {
-      const length = (c.end-c.start)/(c.speed ?? 1), target = cursor+length;
+      const baseSpeed = c.speed ?? 1;
+      const length = editedClipDuration(c), overlap = edges[i]?.duration ?? 0;
+      const target = cursor + length - overlap;
       // The final boundary has no subsequent shot; leave its duration intact.
       const nearby = i === clips.length-1 ? [] : data.beats.filter(t => Math.abs(t-target) <= Math.min(0.35,length*0.08) && t > cursor);
       const beat = nearby.sort((a,b) => Math.abs(a-target)-Math.abs(b-target))[0];
-      const speed = beat === undefined ? (c.speed ?? 1) : Number(((c.end-c.start)/(beat-cursor)).toFixed(6));
-      if (speed < 0.5 || speed > 2 || Math.abs(speed-(c.speed ?? 1)) < 0.0001) { cursor = target; return {...c}; }
-      changes++; cursor += (c.end-c.start)/speed;
+      const speed = beat === undefined ? baseSpeed : Number((length * baseSpeed / (beat - cursor + overlap)).toFixed(6));
+      const candidate = {...c, speed};
+      const localClips = [clips[i - 1], candidate, clips[i + 1]].filter(Boolean);
+      const stableOverlap = speed >= 0.5 && speed <= 2 && transitionRows(localClips)
+        .every((edge, j) => edge.duration === edges[Math.max(0, i - 1) + j].duration);
+      if (!stableOverlap || Math.abs(speed - baseSpeed) < 0.0001) { cursor = target; return {...c}; }
+      changes++; cursor += editedClipDuration(candidate) - overlap;
       return {...c, speed};
     });
     beatSuggestion = changes ? {key, clips:proposed} : null;

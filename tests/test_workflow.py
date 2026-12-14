@@ -94,7 +94,8 @@ def test_cross_origin_write_rejected(tmp_path):
         assert response.status_code == 403
 
 
-def test_automatic_upload_with_no_players(tmp_path, footage):
+def test_automatic_upload_with_no_players(tmp_path, footage, monkeypatch):
+    monkeypatch.setenv("PANJIAN_TURN_PLAN", "0")
     with TestClient(create_app(tmp_path / 'data')) as client:
         with footage.open('rb') as stream:
             project = client.post('/api/projects?auto=true', files={'file': ('sample.mp4', stream)}).json()
@@ -110,3 +111,15 @@ def test_automatic_upload_with_no_players(tmp_path, footage):
         assert clips[0]['start'] == 0
         assert clips[0]['end'] == project['duration']
         assert '非精彩识别结论' in clips[0]['notes']
+
+
+def test_review_identity_is_read_only(tmp_path, footage):
+    from app.evaluation import fingerprint
+    with TestClient(create_app(tmp_path/'data')) as client:
+        p=upload(client,footage)
+        before=client.get(f"/api/projects/{p['id']}").json()
+        result=client.get(f"/api/projects/{p['id']}/review-media")
+        assert result.status_code==200
+        assert result.json()['sha256']==fingerprint(footage)
+        assert client.get(f"/api/projects/{p['id']}").json()==before
+        assert client.get('/api/projects/invalid/review-media').status_code==404

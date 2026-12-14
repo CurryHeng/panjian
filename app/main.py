@@ -6,10 +6,12 @@ import subprocess
 import logging
 import os
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, UploadFile, Query
@@ -23,11 +25,30 @@ from app.media import export_clips, probe, run_ffmpeg, probe_audio, mix_music, a
 import imageio_ffmpeg
 from app.highlights import build_plan, NoHighlights
 from app.quality import inspect_export
+from app.speed import speed_sections
 from app.transitions import Effect, plan_transitions
 
 BASE = Path(__file__).resolve().parent
 MAX_UPLOAD = 2 * 1024 ** 3
 logger = logging.getLogger(__name__)
+
+
+class SpeedInterval(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False, extra='forbid')
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    speed: float = Field(ge=0.5, le=2)
+    source: Literal['detected', 'proxy', 'assumed']
+    reason: str = Field(default='', max_length=200)
+
+
+class CatchHighlight(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False, extra='forbid')
+    kind: Literal['sky', 'layout']
+    impact: float = Field(ge=0)
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    zoom: float = Field(ge=1.25, le=5)
 
 
 class Clip(BaseModel):
@@ -38,6 +59,10 @@ class Clip(BaseModel):
     title: str = Field(default='', max_length=200)
     notes: str = Field(default='', max_length=4000)
     speed: float = Field(default=1, ge=0.5, le=2)
+    speed_plan: list[SpeedInterval] | None = Field(default=None, max_length=64)
+    catch_highlight: CatchHighlight | None = None
+    source: Literal['detected', 'proxy', 'assumed'] | None = None
+    turn_ids: list[str] | None = Field(default=None, max_length=200)
 
 
 class MusicMix(BaseModel):
@@ -85,7 +110,15 @@ def create_app(data_dir=None):
         with lock:
             temp = path.with_suffix('.tmp')
             temp.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False), encoding='utf-8')
-            temp.replace(path)
+            # Windows may briefly hold a file open during a background scan.
+            for attempt in range(5):
+                try:
+                    temp.replace(path)
+                    break
+                except PermissionError as exc:
+                    if getattr(exc, 'winerror', None) not in (5, 32, 33) or attempt == 4:
+                        raise
+                    time.sleep(0.02 * (attempt + 1))
 
     def identifier(value):
         if len(value) != 32 or any(c not in '0123456789abcdef' for c in value):
@@ -292,11 +325,15 @@ def create_app(data_dir=None):
         with lock:
             path = project_path(pid)
             project = read(path)
-            clips = [c.model_dump(exclude={'speed'} if 'speed' not in c.model_fields_set else set())
+            clips = [c.model_dump(exclude={key for key in ('speed','speed_plan','catch_highlight','source','turn_ids') if key not in c.model_fields_set})
                      for c in selection.clips]
             if len({c['id'] for c in clips}) != len(clips):
                 raise HTTPException(422, '片段编号不能重复')
             for clip in clips:
+                try:
+                    speed_sections(clip)
+                except ValueError as exc:
+                    raise HTTPException(422,str(exc)) from exc
                 if clip['start'] >= clip['end'] or clip['end'] > project['duration']:
                     raise HTTPException(422, '片段需满足：0 ≤ 起点 < 终点 ≤ 视频时长')
             if selection.mix is not None:
@@ -325,6 +362,8 @@ def create_app(data_dir=None):
                 transitions = plan_transitions(clips, motion)
                 plan['transitions'] = transitions
                 write(path.parent / 'edit-plan.json', plan)
+                if not clips:
+                    raise NoHighlights('没有完整候选回合满足成片时间预算；可手动选段。不是识别到比赛没有精彩动作。')
                 with lock:
                     current = read(project_path(project['id']))
                     if not current['clips'] and current['selection_mode'] == 'manual':
@@ -403,6 +442,13 @@ def create_app(data_dir=None):
     @app.get('/api/jobs/{jid}')
     def get_job(jid: str):
         return read(job_path(jid))
+
+    @app.get('/api/projects/{pid}/review-media')
+    def review_media(pid: str):
+        from app.evaluation import fingerprint
+        project=read(project_path(pid))
+        source=project_path(pid).parent / project['source_name']
+        return dict(sha256=fingerprint(source),duration=project['duration'],name=project['name'])
 
     @app.get('/api/projects/{pid}/exports')
     def list_exports(pid: str):

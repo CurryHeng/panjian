@@ -7,9 +7,16 @@ function restoreTransitions() {
   manualTransitions = new Map((project.transitions || []).filter(r => r.override)
     .map(r => [pairKey(r.left, r.right), r.override]));
 }
-function transitionRows() {
-  return clips.slice(1).map((right, i) => {
-    const left = clips[i], gap = Math.abs(right.start - left.end);
+function editedClipDuration(clip) {
+  const plan = clip.catch_highlight ? catchSpeedPlan(clip) : clip.speed_plan;
+  const length = plan?.length
+    ? plan.reduce((sum, section) => sum + (section.end - section.start) / section.speed, 0)
+    : clip.end - clip.start;
+  return length / (clip.speed ?? 1);
+}
+function transitionRows(items = clips) {
+  return items.slice(1).map((right, i) => {
+    const left = items[i], gap = Math.abs(right.start - left.end);
     const motion = project.transition_motion;
     const samples = [motion?.[Math.ceil(left.end*2)-1], motion?.[Math.floor(right.start*2)]].filter(Number.isFinite);
     let recommended = 'cut';
@@ -18,7 +25,7 @@ function transitionRows() {
       else if (samples.length) recommended = samples.reduce((a,b) => a+b, 0)/samples.length >= 12 ? 'slideleft' : 'fade';
     }
     const override = manualTransitions.get(pairKey(left.id, right.id)) || null;
-    const frames = Math.floor(30*Math.min(0.3, (left.end-left.start)/(2*(left.speed??1)), (right.end-right.start)/(2*(right.speed??1)))+1e-9);
+    const frames = Math.floor(30 * Math.min(0.3, editedClipDuration(left) / 2, editedClipDuration(right) / 2) + 1e-8);
     const effective = override || recommended;
     const duration = effective !== 'cut' && frames >= 2 ? frames/30 : 0;
     return {left:left.id, right:right.id, override, recommended, duration, effective:duration ? effective : 'cut'};
@@ -32,7 +39,8 @@ function refreshTransitions(rebuild = false) {
   const existing = new Set(rows.map(r => pairKey(r.left,r.right)));
   for (const key of manualTransitions.keys()) if (!existing.has(key)) manualTransitions.delete(key);
   const valid = clips.every(c => validRange(c.start,c.end) && (c.speed??1)>=0.5 && (c.speed??1)<=2);
-  const seconds = clips.reduce((t,c) => t+(c.end-c.start)/(c.speed??1), 0) - rows.reduce((t,r) => t+r.duration, 0);
+  const seconds = clips.reduce((total, clip) => total + editedClipDuration(clip), 0)
+    - rows.reduce((total, row) => total + row.duration, 0);
   $('total').textContent = valid ? `预计 ${seconds.toFixed(1)} 秒` : '请检查片段时间和速度';
   const cards = $('clips').querySelectorAll('.clip');
   rows.forEach((r,i) => {

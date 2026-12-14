@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import imageio_ffmpeg
+from app.speed import speed_sections, clip_duration, atempo_chain
 
 
 def run_ffmpeg(arguments, timeout=1800):
@@ -29,9 +30,9 @@ def probe(path):
         reader.close()
 
 
-def _boundaries(clips, transitions):
+def transition_boundaries(clips, transitions):
     supplied = list(transitions or [])
-    lengths = [(clip['end'] - clip['start']) / clip.get('speed', 1) for clip in clips]
+    lengths = [clip_duration(clip) for clip in clips]
     result = []
     for i in range(len(clips) - 1):
         item = supplied[i] if i < len(supplied) else {}
@@ -59,7 +60,7 @@ def _transition_parts(parts, clips, edges, directory):
         if not (incoming or overlap):
             rendered.append(part)
             continue
-        length = (clips[i]['end'] - clips[i]['start']) / clips[i].get('speed', 1) - incoming
+        length = clip_duration(clips[i]) - incoming
         args = ['-y', '-filter_complex_threads', '2', '-ss', incoming, '-i', part]
         graph = [f'[0:v]fps=30,tpad=stop_mode=clone:stop_duration=1,trim=duration={length:.9f},'
                  'setpts=PTS-STARTPTS,format=yuv420p[v0]']
@@ -86,36 +87,89 @@ def _transition_parts(parts, clips, edges, directory):
     return rendered
 
 
+def _catch_zoom_filter(highlight, section, size):
+    # Evaluate the same smoothstep on source time in both the preview and export.
+    relative = section['start'] - highlight['impact']
+    clock = f'(it+({relative:.9f}))'
+    enter = f'clip(({clock}+0.46)/0.34,0,1)'
+    leave = f'clip(({clock}-0.18)/0.28,0,1)'
+    smooth = lambda u: f'({u}*{u}*(3-2*{u}))'
+    amount = highlight['zoom'] - 1
+    zoom = f"1+{amount:.6f}*({smooth(enter)}-{smooth(leave)})"
+    width, height = (value // 2 * 2 for value in size)
+    x, y = (highlight[axis] for axis in ('x', 'y'))
+    return (f"setpts=PTS-STARTPTS,fps=30,scale=iw*2:ih*2:flags=bicubic,"
+            f"zoompan=z='{zoom}':x='clip(iw*{x:.9f}-iw/(2*zoom),0,iw-iw/zoom)':"
+            f"y='clip(ih*{y:.9f}-ih/(2*zoom),0,ih-ih/zoom)':d=1:s={width}x{height}:fps=30,")
+
+
+def _encode_section(source, section, output, framing=''):
+    speed = section['speed']
+    duration = section['end'] - section['start']
+    length = duration / speed
+    run_ffmpeg(['-y', '-filter_threads', '2', '-ss', section['start'], '-t', duration, '-i', source,
+                    '-map', '0:v:0', '-map', '0:a:0?',
+                    '-vf', f'{framing}setpts=(PTS-STARTPTS)/{speed},scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps=30,'
+                           f'tpad=stop_mode=clone:stop_duration={min(length, 1):.9f}',
+                    '-af', 'asetpts=PTS-STARTPTS,' + atempo_chain(speed) + ',apad',
+                    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
+                    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '48000',
+                    '-t', length, output])
+
+
+def _concat(parts, output, durations=None):
+    # Only generated, fixed ASCII names appear in the concat file.
+    manifest = output.with_suffix('.txt')
+    lines = []
+    for index, part in enumerate(parts):
+        lines.append(f"file '{part.name}'")
+        if durations is not None and index < len(parts) - 1:
+            lines.append(f'duration {durations[index]:.9f}')
+    manifest.write_text('\n'.join(lines), encoding='utf-8')
+    run_ffmpeg(['-y', '-f', 'concat', '-safe', '1', '-i', manifest,
+                '-c', 'copy', '-movflags', '+faststart', output])
+    manifest.unlink(missing_ok=True)
+
+
 def export_clips(source, clips, directory, transitions=None):
     clips = list(clips)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    parts = []
-    for index, clip in enumerate(clips):
-        part = directory / f'part-{index:04d}.mp4'
-        speed = clip.get('speed', 1)
-        if not math.isfinite(speed) or not 0.5 <= speed <= 2:
-            raise ValueError('片段速度需在 0.5 到 2 倍之间')
-        run_ffmpeg(['-y', '-ss', clip['start'], '-t', clip['end'] - clip['start'], '-i', source, '-map', '0:v:0', '-map', '0:a:0?',
-                    '-vf', f'setpts=(PTS-STARTPTS)/{speed},scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps=30',
-                    '-af', f'asetpts=PTS-STARTPTS,atempo={speed}',
-                    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
-                    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '48000',
-                    '-t', (clip['end'] - clip['start']) / speed, part])
-        parts.append(part)
-    edges = _boundaries(clips, transitions)
-    assembled = (_transition_parts(parts, clips, edges, directory)
-                 if any(overlap for _, overlap in edges) else parts)
-    # Only generated, fixed ASCII names appear in the concat file.
-    manifest = directory / 'concat.txt'
-    manifest.write_text('\n'.join(f"file '{p.name}'" for p in assembled), encoding='utf-8')
+    edges = transition_boundaries(clips, transitions)
+    with_transitions = any(overlap for _, overlap in edges)
+    size = None
+    if any(clip.get('catch_highlight') for clip in clips):
+        metadata = probe(source)
+        size = metadata['width'], metadata['height']
+    parts, durations = [], []
+    for i, clip in enumerate(clips):
+        sections = speed_sections(clip)
+        segment_paths, segment_durations = [], []
+        for j, section in enumerate(sections):
+            part = directory / f'part-{i:04d}-{j:02d}.mp4'
+            highlight = clip.get('catch_highlight')
+            framing = _catch_zoom_filter(highlight, section, size) if highlight else ''
+            _encode_section(source, section, part, framing)
+            segment_paths.append(part)
+            segment_durations.append((section['end'] - section['start']) / section['speed'])
+        if with_transitions and len(sections) > 1:
+            part = directory / f'clip-{i:04d}.mp4'
+            _concat(segment_paths, part, segment_durations)
+            for segment in segment_paths:
+                segment.unlink()
+            parts.append(part)
+            durations.append(sum(segment_durations))
+        else:
+            parts.extend(segment_paths)
+            durations.extend(segment_durations)
+    assembled = _transition_parts(parts, clips, edges, directory) if with_transitions else parts
+    if with_transitions:
+        durations = [length - (edges[i - 1][1] if i else 0) for i, length in enumerate(durations)]
     output = directory / 'highlight.mp4'
-    run_ffmpeg(['-y', '-f', 'concat', '-safe', '1', '-i', manifest,
-                '-c', 'copy', '-movflags', '+faststart', output])
+    _concat(assembled, output, durations)
     probe(output)
     for part in set(parts + assembled):
         part.unlink(missing_ok=True)
-    manifest.unlink(missing_ok=True)
     return output
 
 
@@ -209,14 +263,14 @@ def analyze_beats(path, start=0, duration=60):
 
 def output_timeline(clips, transitions=None):
     clips = list(clips)
-    edges = _boundaries(clips, transitions)
+    edges = transition_boundaries(clips, transitions)
     cursor = 0.0
     result = []
     for i, clip in enumerate(clips):
         if i:
             cursor -= edges[i - 1][1]
-        length = (clip['end'] - clip['start']) / clip.get('speed', 1)
+        length = clip_duration(clip)
         result.append(dict(id=clip['id'], source_start=clip['start'], source_end=clip['end'],
-                           speed=clip.get('speed', 1), output_start=cursor, output_end=cursor + length))
+                           speed=clip.get('speed', 1), speed_plan=speed_sections(clip), output_start=cursor, output_end=cursor + length))
         cursor += length
     return result
