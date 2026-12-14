@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "project_id": "example_project",
+  "base_revision": 7,
+  "draft_id": "example_draft",
+  "timeline": {
+    "assets": [
+      { "id": "match_a", "kind": "video", "duration_ms": 114000 },
+      { "id": "match_b", "kind": "video", "duration_ms": 24000 },
+      { "id": "music_a", "kind": "audio", "duration_ms": 18000 }
+    ],
+    "tracks": [
+      {
+        "id": "video_1",
+        "kind": "video",
+        "clips": [
+          {
+            "id": "opening",
+            "asset_id": "match_b",
+            "title": "接盘前的比赛片段",
+            "source_in_ms": 2000,
+            "source_out_ms": 5300,
+            "timeline_start_ms": 0,
+            "gain": 0.65
+          },
+          {
+            "id": "sky_catch",
+            "asset_id": "match_a",
+            "title": "Sky 腾空接盘",
+            "source_in_ms": 105850,
+            "source_out_ms": 107450,
+            "timeline_start_ms": 3000,
+            "speed_segments": [
+              { "source_in_ms": 105850, "source_out_ms": 106460, "rate": 1 },
+              { "source_in_ms": 106460, "source_out_ms": 106780, "rate": 0.3 },
+              { "source_in_ms": 106780, "source_out_ms": 107450, "rate": 1 }
+            ],
+            "catch_highlight": { "kind": "sky", "impact_ms": 106600, "x": 0.83, "y": 0.61, "zoom": 4.55 },
+            "recommendation": { "status": "candidate", "reason": "示例中的腾空接盘候选" },
+            "gain": 0.65
+          }
+        ]
+      },
+      {
+        "id": "audio_1",
+        "kind": "audio",
+        "clips": [
+          {
+            "id": "bgm",
+            "asset_id": "music_a",
+            "title": "背景音乐",
+            "source_in_ms": 1000,
+            "source_out_ms": 6347,
+            "timeline_start_ms": 0,
+            "gain": 0.48
+          }
+        ]
+      }
+    ],
+    "transitions": [
+      { "left_clip_id": "opening", "right_clip_id": "sky_catch", "effect": "fade", "duration_ms": 300 }
+    ]
+  }
+}
