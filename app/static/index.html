@@ -14,12 +14,26 @@
 </header>
 <main>
   <section class="import-bar">
-    <div class="import-text"><strong>上传比赛视频，自动生成精彩集锦</strong><p>MP4 / MOV / MKV / WebM / AVI / M4V · 单文件最大 2 GiB</p></div>
-    <label class="button primary" id="upload-label">上传并生成集锦 →<input id="file" type="file" accept="video/*,.mkv,.m4v" hidden></label>
+    <div class="import-text"><strong>上传比赛视频（可多选）<br>自动生成精彩集锦</strong><p>MP4 / MOV / MKV / WebM / AVI / M4V · 单文件最大 2 GiB</p></div>
+    <label class="duration-field">多视频目标时长 <input id="target-seconds" type="number" min="1" step="1" value="60"> 秒</label>
+    <label class="button primary" id="upload-label">新建集锦（可多选） →<input id="file" multiple type="file" accept="video/*,.mkv,.m4v" hidden></label>
   </section>
-<div class="project-picker"><label for="projects">当前素材</label><select id="projects"><option value="">还没有素材，请先导入视频</option></select><span id="metadata"></span></div>
+<div class="project-picker"><label for="projects">当前项目</label><select id="projects"><option value="">还没有素材，请先导入视频</option></select><span id="metadata"></span></div>
+<section id="source-tools" aria-label="项目素材" hidden>
+  <label for="sources">原片</label><select id="sources"></select>
+  <button id="append" class="button secondary">追加并合剪</button>
+  <input id="append-files" type="file" multiple accept="video/*,.mkv,.m4v" hidden>
+  <button id="remove-source" class="button secondary">移除原片</button>
+  <button id="regenerate" class="button secondary">重新筛选并生成</button>
+</section>
+<div id="batch-progress" role="status"></div>
 <div class="workspace">
 <section class="viewer">
+  <section id="combined-output" hidden>
+    <div class="section-heading"><h2>完整集锦</h2><span id="combined-info"></span></div>
+    <div id="combined-player"></div>
+    <a class="text-button" id="combined-download" download>下载完整集锦</a>
+  </section>
   <div class="section-heading"><h2>素材预览</h2><span id="source-name">等待导入</span></div>
   <div class="screen"><video id="video" controls preload="metadata" playsinline></video><div id="empty"><div class="disc">00</div><h3>故事从场上开始</h3><p>导入视频后，在播放器中定位精彩回合。</p></div></div>
   <div class="viewer-foot"><span>原始素材保持不变</span><span id="playhead">00:00.0</span></div>
@@ -90,7 +104,7 @@
     <button id="save" class="button secondary" disabled>保存剪辑设置</button>
     <button id="export" class="button primary" disabled>生成精彩集锦 ↗</button>
     <div id="job" aria-live="polite"></div>
-    <video id="result" aria-label="自动生成的集锦" controls playsinline hidden style="position:static;width:100%;height:auto;max-height:400px"></video>
+    <div id="result-home"></div><video id="result" aria-label="自动生成的集锦" controls playsinline hidden style="position:static;width:100%;height:auto;max-height:400px"></video>
     <div id="downloads"></div>
     <div id="download-options" hidden><label for="download-name">下载文件名</label><input id="download-name" type="text" value="panjian-highlight.mp4" maxlength="120" aria-describedby="download-help"><button id="choose-location" class="button secondary" type="button">选择保存位置</button><small id="download-help">支持的浏览器可以选择文件夹。否则使用浏览器默认下载位置。</small></div>
   </div>
@@ -98,4 +112,4 @@
 </div>
 <div id="notice" role="status" aria-live="polite"></div>
 <footer>集锦基于人物和画面运动推荐，可在生成后调整选段。</footer>
-</main><script src="/static/transitions.js"></script><script src="/static/app.js"></script><script src="/static/catch-highlight.js"></script><script src="/static/mix-preview.js"></script></body></html>
+</main><script src="/static/transitions.js"></script><script src="/static/app.js"></script><script src="/static/batch.js"></script><script src="/static/catch-highlight.js"></script><script src="/static/mix-preview.js"></script></body></html>

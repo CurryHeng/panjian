@@ -26,10 +26,11 @@ function status() {
   $('file').disabled = busy;
   document.querySelectorAll('.transition-control select').forEach(control => { control.disabled = busy; });
   musicStatus();
+  showSources();
   document.querySelectorAll('.clip input, .clip textarea, .clip button, #start, #end, #mark-start, #mark-end').forEach(control => { control.disabled = busy; });
   document.querySelectorAll('.clip').forEach((card, i) => {
     const clip = clips[i], next = clips[i+1];
-    const hasTail = validRange(clip.start, clip.end) && clip.end < project.duration;
+    const hasTail = validRange(clip.start, clip.end, clip) && clip.end < sourceOf(clip).duration;
     for (const name of ['tail','extend']) card.querySelector(`[data-action=${name}]`).disabled = busy || !hasTail;
     card.querySelector('[data-action=merge]').disabled = busy || !canMerge(clip, next);
     card.querySelector('[data-action=up]').disabled = busy || i === 0;
@@ -37,15 +38,15 @@ function status() {
   });
 }
 function renderTimeline() {
-  const d = project ? project.duration : 0;
-  $('tl-track').innerHTML = d ? clips.filter(c => validRange(c.start, c.end)).map(c => {
+  const d = sourceOf()?.duration || 0;
+  $('tl-track').innerHTML = d ? clips.filter(c => (!project.sources || c.source_id === activeSource) && validRange(c.start, c.end, c)).map(c => {
     const i = clips.indexOf(c);
     return `<span class="tl-clip" style="left:${c.start / d * 100}%;width:${(c.end - c.start) / d * 100}%" title="${escapeHtml(c.title)}">${String(i + 1).padStart(2, '0')}</span>`;
   }).join('') : '';
   movePlayhead();
 }
 function movePlayhead() {
-  const d = project ? project.duration : 0;
+  const d = sourceOf()?.duration || 0;
   $('tl-head').style.left = d ? `${Math.min(100, $('video').currentTime / d * 100)}%` : '0';
 }
 function render() {
@@ -53,6 +54,7 @@ function render() {
   $('count').textContent = clips.length;
   $('total').textContent = `共 ${clips.reduce((sum, c) => sum + Math.max(0, c.end - c.start) / (c.speed || 1), 0).toFixed(1)} 秒`;
   $('clips').innerHTML = clips.length ? clips.map((c, i) => `<article class="clip" data-index="${i}">
+    ${project.sources ? '<div class="clip-source">'+escapeHtml(sourceLabel(c))+'</div>' : ''}
     <div class="clip-head"><span class="clip-index">${String(i + 1).padStart(2, '0')}</span><input data-key="title" aria-label="片段标题" maxlength="200" placeholder="给这个回合起个名字" value="${escapeHtml(c.title)}"></div>
     <div class="clip-times"><input data-key="start" aria-label="片段开始秒数" type="number" min="0" step="0.1" value="${c.start}"><span>→</span><input data-key="end" aria-label="片段结束秒数" type="number" min="0" step="0.1" value="${c.end}"><span>秒</span></div>
     <label class="clip-speed">播放速度（0.5–2 倍，1 为原速）<input data-key="speed" aria-label="片段播放速度" type="number" min="0.5" max="2" step="any" value="${c.speed ?? 1}"></label>
@@ -67,11 +69,11 @@ async function refreshProjects(selected) {
   if (selected) $('projects').value = selected;
   return projects;
 }
-function validRange(start, end) {
-  return project && Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start && end <= project.duration;
+function validRange(start, end, clip) {
+  return project && Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start && end <= sourceOf(clip)?.duration;
 }
 function canMerge(a, b) {
-  return b && (a.speed || 1) === (b.speed || 1) && validRange(a.start,a.end) && validRange(b.start,b.end)
+  return b && a.source_id === b.source_id && (a.speed || 1) === (b.speed || 1) && validRange(a.start,a.end,a) && validRange(b.start,b.end,b)
     && Math.max(a.start,b.start) <= Math.min(a.end,b.end);
 }
 async function openProject(id) {
@@ -81,12 +83,11 @@ async function openProject(id) {
   clearTimeout(pollTimer);
   project = await api(`/api/projects/${id}`); clips = project.clips; restoreTransitions(); dirty = false;
   restoreMix();
-  $('video').src = `/api/projects/${id}/source`; $('empty').hidden = true;
-  $('source-name').textContent = project.name;
-  $('metadata').textContent = `${time(project.duration)} · ${project.width} × ${project.height} · ${(project.bytes / 1024 / 1024).toFixed(1)} MB`;
-  $('start').value = 0; $('end').value = Math.min(10, project.duration).toFixed(1);
-  previewEnd = null; $('video').playbackRate = 1; resetBeats();
-  $('start').max = $('end').max = project.duration;
+  uploadErrors = [];
+  batchProgress('');
+  $('target-seconds').value = project.target || 60;
+  switchSource(project.sources?.[0]?.source_id ?? null);
+  resetBeats();
   $('job').textContent = ''; $('downloads').replaceChildren(); $('result').removeAttribute('src'); $('result').hidden = true; $('download-options').hidden = true; render();
   localStorage.setItem('panjian-project', id);
   const jobs = await api(`/api/projects/${id}/exports`);
@@ -132,12 +133,24 @@ function addDownload(job) {
   $('downloads').prepend(a);
   $('download-options').hidden = false;
   $('choose-location').onclick = () => chooseLocation(job);
-  $('result').hidden = false; $('result').src = job.download_url;
+  const combined = Boolean(project.sources);
+  const result = $('result');
+  if (combined) {
+    $('combined-player').append(result);
+    $('combined-info').textContent = job.included ?
+      `${job.included} / ${job.total} 条素材入选 · ${job.segments} 个片段` : '已导出版本';
+    $('combined-download').href = job.download_url;
+    $('combined-download').onclick = () => { $('combined-download').download = safeDownloadName(); };
+  } else {
+    $('result-home').after(result);
+  }
+  $('combined-output').hidden = !combined;
+  result.hidden = false; result.src = job.download_url;
 }
 async function save() {
   validateMusicFields();
   if (clips.some(c => !Number.isFinite(c.speed ?? 1) || (c.speed ?? 1) < 0.5 || (c.speed ?? 1) > 2)) throw new Error('片段速度需在 0.5 到 2 倍之间');
-  if (clips.some(c => !validRange(c.start, c.end))) throw new Error('请检查每个片段：0 ≤ 开始 < 结束 ≤ 视频时长');
+  if (clips.some(c => !validRange(c.start, c.end, c))) throw new Error('请检查每个片段：0 ≤ 开始 < 结束 ≤ 视频时长');
   project = await api(`/api/projects/${project.id}/clips`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({clips, mix:readMix(), transitions:manualSelections()})});
   dirty = false; status();
 }
@@ -145,9 +158,16 @@ async function monitor(id) {
   try {
     const job = await api(`/api/jobs/${id}`);
     $('job').textContent = {queued:'等待处理…',running: job.stage==='analyzing'?'正在分析比赛画面并选择回合…':job.stage==='mixing'?'正在混合背景音乐与现场声…':'正在生成高清集锦…',completed:'集锦已生成，可以播放或下载。',failed:job.error,no_candidates:job.error}[job.status];
+    if (project.sources) {
+      const message = job.status === 'analyzed' ? '追加分析完成，原有选段已保留。' :
+        job.status === 'running' && job.current && job.stage === 'analyzing' ?
+          `正在分析 ${job.current} / ${job.total} · ${job.filename}` : $('job').textContent;
+      $('job').textContent = message;
+      batchProgress(message + (job.over_target ? ' 为保留完整片段，预计时长超过目标。' : ''));
+    }
     if (job.status === 'completed') addDownload(job);
-    if (['completed', 'failed','no_candidates'].includes(job.status)) {
-      if (job.automatic && job.status==='completed') {
+    if (['completed', 'failed','no_candidates','analyzed'].includes(job.status)) {
+      if (job.automatic && (project.sources || job.status==='completed')) {
         project = await api(`/api/projects/${job.project_id}`); clips = project.clips; restoreTransitions(); render();
       }
       busy = false; status(); return;
@@ -156,6 +176,11 @@ async function monitor(id) {
   } catch (error) { busy = false; status(); notice(error.message, true); }
 }
 $('file').addEventListener('change', async event => {
+  if (event.target.files.length > 1) {
+    const files = Array.from(event.target.files);
+    event.target.value = '';
+    return importBatch(files);
+  }
   const file = event.target.files[0]; if (!file) return;
   if (dirty && !confirm('当前片段有未保存修改，仍要导入其他素材吗？')) { event.target.value = ''; return; }
   if (file.size > 2 * 1024 ** 3) { notice('单个视频不能超过 2 GiB', true); return; }
@@ -175,7 +200,7 @@ $('add').onclick = () => {
   const start = Number($('start').value), end = Number($('end').value);
   if (!validRange(start, end)) return notice('请设置有效起止时间：开始需早于结束，并且不能超出素材时长', true);
   if (clips.length >= 100) return notice('首版最多支持 100 个片段', true);
-  clips.push({id:crypto.randomUUID(), start, end, title:`精彩回合 ${clips.length + 1}`, notes:''}); dirty = true; render();
+  clips.push({source_id:activeSource ?? undefined, id:crypto.randomUUID(), start, end, title:`精彩回合 ${clips.length + 1}`, notes:''}); dirty = true; render();
 };
 $('clips').addEventListener('input', event => {
   const key = event.target.dataset.key; if (!key) return;
@@ -187,18 +212,19 @@ $('timeline').addEventListener('click', event => {
   if (!project) return;
   previewEnd = null; $('video').playbackRate = 1;
   const box = $('timeline').getBoundingClientRect();
-  $('video').currentTime = Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * project.duration;
+  $('video').currentTime = Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * sourceOf().duration;
 });
 let previewEnd = null;
 $('clips').addEventListener('click', event => {
   const action = event.target.dataset.action; if (!action) return;
   const i = Number(event.target.closest('.clip').dataset.index);
   const clip = clips[i];
-  const tailEnd = Math.min(clip.end + 2, project.duration);
+  const tailEnd = Math.min(clip.end + 2, sourceOf(clip).duration);
   if (action === 'preview' || action === 'tail') {
-    if (!validRange(clips[i].start, clips[i].end)) return notice('请先修正片段时间', true);
+    if (!validRange(clips[i].start, clips[i].end, clip)) return notice('请先修正片段时间', true);
     const speed = action === 'tail' ? 1 : (clip.speed ?? 1);
     if (!Number.isFinite(speed) || speed < 0.5 || speed > 2) return notice('请先修正片段速度', true);
+    if (project.sources) return playSource(clip,action,speed,tailEnd);
     $('video').playbackRate = speed;
     $('video').currentTime = action === 'tail' ? clip.end : clip.start;
     previewEnd = action === 'tail' ? tailEnd : clip.end;
@@ -353,7 +379,7 @@ $('beat-analyze').onclick = async () => {
   busy = true; status(); beatSuggestion = null;
   try {
     validateMusicFields();
-    if (clips.some(c => !validRange(c.start, c.end) || !Number.isFinite(c.speed ?? 1) || (c.speed ?? 1) < 0.5 || (c.speed ?? 1) > 2)) throw new Error('请先修正片段范围和速度');
+    if (clips.some(c => !validRange(c.start, c.end, c) || !Number.isFinite(c.speed ?? 1) || (c.speed ?? 1) < 0.5 || (c.speed ?? 1) > 2)) throw new Error('请先修正片段范围和速度');
     const edges = transitionRows();
     const duration = clips.reduce((sum,c) => sum + editedClipDuration(c), 0)
       - edges.reduce((sum, edge) => sum + edge.duration, 0);

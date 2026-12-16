@@ -32,14 +32,14 @@ if (typeof module !== 'undefined' && module.exports) {
       choose.textContent = enabled ? '取消点选' : '选择推进中心';
     }
     function refresh() {
-      if (projectId !== project?.id) {
-        projectId = project?.id;
+      if (projectId !== (sourceOf()?.source_id ?? project?.id)) {
+        projectId = sourceOf()?.source_id ?? project?.id;
         impact.value = '';
         focus = null;
         picking(false);
         message.textContent = '定位触盘帧，在素材画面点选球员和飞盘之间的位置。';
       }
-      const ready = Boolean(project && !busy && video.videoWidth);
+      const ready = Boolean(sourceOf() && !busy && video.videoWidth);
       mark.disabled = choose.disabled = !ready;
       add.disabled = !ready || !focus || impact.value === '';
     }
@@ -77,7 +77,7 @@ if (typeof module !== 'undefined' && module.exports) {
     }, true);
     add.onclick = () => {
       const hit = impact.valueAsNumber;
-      if (!Number.isFinite(hit) || hit < 0.5 || hit > project.duration - 0.5) {
+      if (!Number.isFinite(hit) || hit < 0.5 || hit > sourceOf().duration - 0.5) {
         message.textContent = '触盘前后各需保留至少 0.5 秒，请调整时间。';
         return;
       }
@@ -85,9 +85,9 @@ if (typeof module !== 'undefined' && module.exports) {
       const kind = $('catch-kind').value;
       const title = kind === 'sky' ? 'Sky · 腾空接盘' : 'Layout · 飞扑接盘';
       const clip = {
-        id: crypto.randomUUID(), title, notes: '',
+        source_id: activeSource ?? undefined, id: crypto.randomUUID(), title, notes: '',
         start: Math.max(0, Number((hit - 0.75).toFixed(3))),
-        end: Math.min(project.duration, Number((hit + 0.85).toFixed(3))),
+        end: Math.min(sourceOf().duration, Number((hit + 0.85).toFixed(3))),
         speed: 1, catch_highlight: {kind, impact: hit, ...focus, zoom: zoom.valueAsNumber},
       };
       clips.push(clip);
@@ -95,6 +95,7 @@ if (typeof module !== 'undefined' && module.exports) {
       render();
       message.textContent = '已添加推进慢放。点击「播放混剪」查看效果。';
     };
+    video.addEventListener('emptied', refresh);
     video.addEventListener('loadedmetadata', refresh);
     new MutationObserver(refresh).observe($('save'), {attributes: true, attributeFilter: ['disabled']});
     new MutationObserver(refresh).observe($('clips'), {childList: true});

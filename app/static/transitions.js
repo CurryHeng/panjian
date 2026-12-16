@@ -16,11 +16,13 @@ function editedClipDuration(clip) {
 }
 function transitionRows(items = clips) {
   return items.slice(1).map((right, i) => {
-    const left = items[i], gap = Math.abs(right.start - left.end);
-    const motion = project.transition_motion;
-    const samples = [motion?.[Math.ceil(left.end*2)-1], motion?.[Math.floor(right.start*2)]].filter(Number.isFinite);
+    const left = items[i], cross = left.source_id !== right.source_id;
+    const gap = cross ? 2 : Math.abs(right.start - left.end);
+    const motion = project.sources ? project.transition_motion?.[left.source_id] : project.transition_motion;
+    const nextMotion = cross ? project.transition_motion?.[right.source_id] : motion;
+    const samples = [motion?.[Math.ceil(left.end*2)-1], nextMotion?.[Math.floor(right.start*2)]].filter(Number.isFinite);
     let recommended = 'cut';
-    if (Array.isArray(motion) && gap > 1) {
+    if ((cross || Array.isArray(motion)) && gap > 1) {
       if (gap >= 20) recommended = 'fadeblack';
       else if (samples.length) recommended = samples.reduce((a,b) => a+b, 0)/samples.length >= 12 ? 'slideleft' : 'fade';
     }
@@ -38,7 +40,7 @@ function refreshTransitions(rebuild = false) {
   const rows = transitionRows();
   const existing = new Set(rows.map(r => pairKey(r.left,r.right)));
   for (const key of manualTransitions.keys()) if (!existing.has(key)) manualTransitions.delete(key);
-  const valid = clips.every(c => validRange(c.start,c.end) && (c.speed??1)>=0.5 && (c.speed??1)<=2);
+  const valid = clips.every(c => validRange(c.start,c.end,c) && (c.speed??1)>=0.5 && (c.speed??1)<=2);
   const seconds = clips.reduce((total, clip) => total + editedClipDuration(clip), 0)
     - rows.reduce((total, row) => total + row.duration, 0);
   $('total').textContent = valid ? `预计 ${seconds.toFixed(1)} 秒` : '请检查片段时间和速度';

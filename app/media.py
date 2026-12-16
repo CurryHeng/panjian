@@ -103,13 +103,17 @@ def _catch_zoom_filter(highlight, section, size):
             f"y='clip(ih*{y:.9f}-ih/(2*zoom),0,ih-ih/zoom)':d=1:s={width}x{height}:fps=30,")
 
 
-def _encode_section(source, section, output, framing=''):
+def _encode_section(source, section, output, framing, *, scale, audio):
     speed = section['speed']
     duration = section['end'] - section['start']
     length = duration / speed
+    # None keeps the single-source audio policy. Mixed batches need matching streams.
+    silence = ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'] if audio is False else []
+    track = '1:a:0' if silence else '0:a:0?'
+    channels = ['-ac', '2'] if audio is not None else []
     run_ffmpeg(['-y', '-filter_threads', '2', '-ss', section['start'], '-t', duration, '-i', source,
-                    '-map', '0:v:0', '-map', '0:a:0?',
-                    '-vf', f'{framing}setpts=(PTS-STARTPTS)/{speed},scale=trunc(iw/2)*2:trunc(ih/2)*2,setsar=1,fps=30,'
+                    *silence, '-map', '0:v:0', '-map', track, *channels,
+                    '-vf', f'{framing}setpts=(PTS-STARTPTS)/{speed},{scale},setsar=1,fps=30,'
                            f'tpad=stop_mode=clone:stop_duration={min(length, 1):.9f}',
                     '-af', 'asetpts=PTS-STARTPTS,' + atempo_chain(speed) + ',apad',
                     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
@@ -135,21 +139,47 @@ def export_clips(source, clips, directory, transitions=None):
     clips = list(clips)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
+    multi = isinstance(source, dict)
+    audio = {}
+    sizes = {}
+    scale = 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
+    if multi:
+        for clip in clips:
+            sid = clip['source_id']
+            if sid in audio:
+                continue
+            reader = imageio_ffmpeg.read_frames(str(source[sid]))
+            try:
+                info = next(reader)
+            finally:
+                reader.close()
+            sizes[sid] = info['size']
+            if not audio:
+                width, height = (v - v % 2 for v in info['size'])
+                scale = (f'scale={width}:{height}:force_original_aspect_ratio=decrease:'
+                         f'force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2')
+            audio[sid] = bool(info.get('audio_codec'))
+    include_audio = any(audio.values())
     edges = transition_boundaries(clips, transitions)
     with_transitions = any(overlap for _, overlap in edges)
     size = None
-    if any(clip.get('catch_highlight') for clip in clips):
+    if not multi and any(clip.get('catch_highlight') for clip in clips):
         metadata = probe(source)
         size = metadata['width'], metadata['height']
     parts, durations = [], []
     for i, clip in enumerate(clips):
+        sid = clip.get('source_id')
+        path = source[sid] if multi else source
+        if multi:
+            size = sizes[sid]
         sections = speed_sections(clip)
         segment_paths, segment_durations = [], []
         for j, section in enumerate(sections):
             part = directory / f'part-{i:04d}-{j:02d}.mp4'
             highlight = clip.get('catch_highlight')
             framing = _catch_zoom_filter(highlight, section, size) if highlight else ''
-            _encode_section(source, section, part, framing)
+            _encode_section(path, section, part, framing, scale=scale,
+                            audio=audio[sid] if include_audio else None)
             segment_paths.append(part)
             segment_durations.append((section['end'] - section['start']) / section['speed'])
         if with_transitions and len(sections) > 1:
@@ -272,5 +302,7 @@ def output_timeline(clips, transitions=None):
         length = clip_duration(clip)
         result.append(dict(id=clip['id'], source_start=clip['start'], source_end=clip['end'],
                            speed=clip.get('speed', 1), speed_plan=speed_sections(clip), output_start=cursor, output_end=cursor + length))
+        if "source_id" in clip:
+            result[-1]["source_id"] = clip["source_id"]
         cursor += length
     return result

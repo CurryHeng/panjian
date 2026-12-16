@@ -26,6 +26,7 @@ import imageio_ffmpeg
 from app.highlights import build_plan, NoHighlights
 from app.quality import inspect_export
 from app.speed import speed_sections
+from app.multisource import validate_sources, select_batch
 from app.transitions import Effect, plan_transitions
 
 BASE = Path(__file__).resolve().parent
@@ -52,6 +53,7 @@ class CatchHighlight(BaseModel):
 
 
 class Clip(BaseModel):
+    source_id: str | None = Field(default=None, max_length=80)
     model_config = ConfigDict(allow_inf_nan=False)
     id: str = Field(min_length=1, max_length=80)
     start: float = Field(ge=0)
@@ -298,12 +300,113 @@ def create_app(data_dir=None):
     def get_project(pid: str):
         return read(project_path(pid))
 
+    def ensure_idle(pid):
+        for path in exports.glob('*/job.json'):
+            task = read(path)
+            if task['project_id'] == pid and task['status'] in ('queued', 'running'):
+                raise HTTPException(409, '正在处理此项目，请稍后再操作')
+
+    @app.post('/api/batches')
+    def new_batch(target: int = Query(60, ge=1)):
+        from datetime import datetime, timezone
+        pid = uuid.uuid4().hex
+        path = project_path(pid)
+        path.parent.mkdir()
+        project = dict(id=pid, name='多视频集锦', sources=[], clips=[], target=target,
+                       duration=0, width=0, height=0, bytes=0, selection_mode='manual',
+                       created_at=datetime.now(timezone.utc).isoformat())
+        write(path, project)
+        return project
+
+    def update_batch(project):
+        sources = project['sources']
+        first = sources[0] if sources else {}
+        project.update(name=f"混剪 · {first.get('name', '等待上传')} · {len(sources)} 条",
+                       bytes=sum(s['bytes'] for s in sources),
+                       duration=first.get('duration', 0), width=first.get('width', 0),
+                       height=first.get('height', 0))
+
+    @app.post('/api/projects/{pid}/sources')
+    def add_source(pid: str, file: UploadFile):
+        path = project_path(pid)
+        read(path)
+        suffix = Path(file.filename or '').suffix.lower()
+        if suffix not in ('.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'):
+            raise HTTPException(422, '不支持此视频格式')
+        sid = uuid.uuid4().hex
+        dest = path.parent / (sid + suffix)
+        try:
+            size = 0
+            with dest.open('xb') as stream:
+                while chunk := file.file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_UPLOAD:
+                        raise HTTPException(413, '单个视频上限为 2 GiB')
+                    stream.write(chunk)
+            item = dict(source_id=sid, name=Path(file.filename).name, bytes=size,
+                        source_name=dest.name, status='pending', **probe(dest))
+            with lock:
+                ensure_idle(pid)
+                project = read(path)
+                if 'sources' not in project:
+                    original = {k: project[k] for k in ('name','bytes','duration','width','height','source_name')}
+                    original.update(source_id=pid, status='pending')
+                    if 'preview_name' in project:
+                        original['preview_name'] = project.pop('preview_name')
+                    project.pop('source_name')
+                    project.update(sources=[original], target=60,
+                                   transition_motion={pid: project.get('transition_motion', [])})
+                    for clip in project['clips']:
+                        clip['source_id'] = pid
+                project['sources'].append(item)
+                update_batch(project)
+                write(path, project)
+                return project
+        except (HTTPException, ValueError, OSError) as exc:
+            dest.unlink(missing_ok=True)
+            if isinstance(exc, HTTPException):
+                raise
+            if isinstance(exc, OSError):
+                raise HTTPException(507, '写入失败，请检查磁盘空间') from exc
+            raise HTTPException(422, str(exc)) from exc
+
+    def find_source(project, sid):
+        if 'sources' not in project and sid is None:
+            return project
+        for item in project.get('sources', []):
+            if sid is None or item['source_id'] == sid:
+                return item
+        raise HTTPException(404, '素材不存在')
+
+    @app.delete('/api/projects/{pid}/sources/{sid}')
+    def remove_source(pid: str, sid: str):
+        with lock:
+            path = project_path(pid)
+            project = read(path)
+            ensure_idle(pid)
+            item = find_source(project, sid)
+            project['sources'].remove(item)
+            project['clips'] = [c for c in project['clips'] if c['source_id'] != sid]
+            project.get('transition_motion', {}).pop(sid, None)
+            project['transitions'] = plan_transitions(project['clips'], project.get('transition_motion'),
+                                                      project.get('transitions', []))
+            update_batch(project)
+            write(path, project)
+            for name in (item['source_name'], item.get('preview_name'), sid + '.json'):
+                if name:
+                    try:
+                        (path.parent / name).unlink(missing_ok=True)
+                    except OSError:
+                        logger.warning('Could not remove cached file %s', name)
+            return project
+
     @app.get('/api/projects/{pid}/source')
-    def source_video(pid: str):
-        project = read(project_path(pid))
-        directory = project_path(pid).parent
-        source = directory / project['source_name']
-        preview_name = project.get('preview_name')
+    def source_video(pid: str, source_id: str | None = None):
+        path = project_path(pid)
+        item = find_source(read(path), source_id)
+        directory = path.parent
+        source = directory / item['source_name']
+        preview_name = item.get('preview_name')
         if not preview_name:
             reader = imageio_ffmpeg.read_frames(str(source))
             try:
@@ -311,21 +414,29 @@ def create_app(data_dir=None):
             finally:
                 reader.close()
             if codec in ('hevc', 'h265'):
-                preview = directory / 'browser-preview.mp4'
-                if not preview.exists():
-                    run_ffmpeg(['-y', '-i', source, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', preview])
-                project['preview_name'] = preview.name
-                write(project_path(pid), project)
-                preview_name = preview.name
-        return FileResponse(directory / (preview_name or project['source_name']))
-
+                preview = directory / (item.get('source_id', 'browser') + '-preview.mp4')
+                temp = directory / (uuid.uuid4().hex + '-preview.mp4')
+                try:
+                    run_ffmpeg(['-y', '-i', source, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', temp])
+                    with lock:
+                        project = read(path)
+                        current = find_source(project, item.get('source_id', pid) if 'sources' in project else None)
+                        if not preview.exists():
+                            temp.replace(preview)
+                        current['preview_name'] = preview_name = preview.name
+                        write(path, project)
+                finally:
+                    temp.unlink(missing_ok=True)
+        return FileResponse(directory / (preview_name or item['source_name']))
 
     @app.put('/api/projects/{pid}/clips')
     def save_clips(pid: str, selection: Selections):
         with lock:
             path = project_path(pid)
             project = read(path)
-            clips = [c.model_dump(exclude={key for key in ('speed','speed_plan','catch_highlight','source','turn_ids') if key not in c.model_fields_set})
+            if 'sources' in project:
+                ensure_idle(pid)
+            clips = [c.model_dump(exclude_none=True, exclude={key for key in ('speed','speed_plan','catch_highlight','source','turn_ids') if key not in c.model_fields_set})
                      for c in selection.clips]
             if len({c['id'] for c in clips}) != len(clips):
                 raise HTTPException(422, '片段编号不能重复')
@@ -334,8 +445,7 @@ def create_app(data_dir=None):
                     speed_sections(clip)
                 except ValueError as exc:
                     raise HTTPException(422,str(exc)) from exc
-                if clip['start'] >= clip['end'] or clip['end'] > project['duration']:
-                    raise HTTPException(422, '片段需满足：0 ≤ 起点 < 终点 ≤ 视频时长')
+            validate_sources(project, clips)
             if selection.mix is not None:
                 validate_mix(selection.mix)
                 project['mix'] = selection.mix.model_dump()
@@ -347,13 +457,63 @@ def create_app(data_dir=None):
             write(path, project)
             return project
 
+    def analyze_batch(job, project, path):
+        location = project_path(project['id'])
+        plans = {}
+        motion = project.setdefault('transition_motion', {})
+        sources = project['sources']
+        job.update(stage='analyzing', total=len(sources))
+        for index, item in enumerate(sources, 1):
+            sid = item['source_id']
+            cache = location.parent / (sid + '.json')
+            job.update(current=index, filename=item['name'])
+            write(path, job)
+            try:
+                plan = read(cache) if cache.exists() else None
+                turns_enabled = os.environ.get('PANJIAN_TURN_PLAN', '1') != '0'
+                ramp_enabled = os.environ.get('PANJIAN_SPEED_RAMP', '1') != '0'
+                if (not plan or ('turns' in plan) != turns_enabled
+                        or (turns_enabled and plan.get('speed_ramp', {}).get('enabled') != ramp_enabled)):
+                    plan = build_plan(location.parent / item['source_name'], item['duration'])
+                    write(cache, plan)
+                plans[sid] = plan
+                motion[sid] = plan['transition_motion']
+                item.update(status='ready', candidates=len(plan['clips']))
+            except Exception:
+                logger.exception('Source analysis failed: %s', sid)
+                item.update(status='failed')
+            write(location, project)
+        if job.get('append') or not plans:
+            project['transitions'] = plan_transitions(project['clips'], motion, project.get('transitions', []))
+            write(location, project)
+            if not plans:
+                raise NoHighlights('素材分析失败，请检查原片后重试。')
+            job.update(status='analyzed')
+            return
+        plan = select_batch(sources, plans, project['target'])
+        write(path.parent / 'edit-plan.json', plan)
+        if not plan['clips']:
+            raise NoHighlights('没有符合条件的自动选段，请切换素材手动标记片段。')
+        job['over_target'] = plan['estimated_duration'] > project['target'] + 1e-8
+        project.update(clips=plan['clips'], transitions=plan['transitions'], selection_mode='automatic')
+        write(location, project)
+
     def perform_export(job, project):
         path = job_path(job['id'])
         try:
             job.update(status='running')
             write(path, job)
-            source = project_path(project['id']).parent / project['source_name']
-            if job.get('automatic'):
+            base = project_path(project['id']).parent
+            if 'sources' in project:
+                source = {s['source_id']: base / s['source_name'] for s in project['sources']}
+                if job.get('automatic'):
+                    analyze_batch(job, project, path)
+                    if job['status'] == 'analyzed':
+                        write(path, job)
+                        return
+            else:
+                source = base / project['source_name']
+            if job.get('automatic') and 'sources' not in project:
                 job.update(stage='analyzing')
                 write(path, job)
                 plan = build_plan(source, project['duration'])
@@ -371,6 +531,10 @@ def create_app(data_dir=None):
                                        transition_motion=motion)
                         write(project_path(project['id']), current)
                 project = dict(project, clips=clips, transitions=transitions)
+            if 'sources' in project:
+                job['included'] = len({c['source_id'] for c in project['clips']})
+                job['total'] = len(project['sources'])
+                job['segments'] = len(project['clips'])
             job.update(stage='encoding')
             write(path, job)
             transitions = project.get('transitions')
@@ -381,7 +545,7 @@ def create_app(data_dir=None):
                 write(path, job)
                 output = mix_music(output, path.parent / job['music_file'], mix, path.parent)
             write(path.parent / 'render-plan.json', {
-                'schema_version': 2, 'project_id': project['id'], 'transitions': transitions or [],
+                'schema_version': 3 if 'sources' in project else 2, 'project_id': project['id'], 'transitions': transitions or [],
                 'clips': project['clips'], 'mix': mix,
                 'output_timeline': output_timeline(project['clips'], transitions),
                 'music_name': job.get('music_name'), 'output_duration': probe(output)['duration']})
@@ -405,11 +569,13 @@ def create_app(data_dir=None):
                        '导出失败，请确认磁盘空间、片段范围及视频可播放性后重试。'))
         write(path, job)
 
-    def queue_job(project, automatic=False):
+    def queue_job(project, automatic=False, append=False):
         jid = uuid.uuid4().hex
         job = {'id': jid, 'project_id': project['id'], 'status': 'queued', 'error': None, 'automatic': automatic}
+        if append:
+            job['append'] = True
         mix = project.get('mix')
-        if mix and mix.get('music_id'):
+        if not append and mix and mix.get('music_id'):
             settings = MusicMix(**mix)
             validate_mix(settings)
             music = music_path(settings.music_id)
@@ -422,6 +588,17 @@ def create_app(data_dir=None):
         write(job_path(jid), job)
         pool.submit(perform_export, dict(job), project)
         return job
+
+    @app.post('/api/projects/{pid}/analyze')
+    def analyze(pid: str, target: int | None = Query(None, ge=1), append: bool = False):
+        with lock:
+            project = read(project_path(pid))
+            ensure_idle(pid)
+            if not project.get('sources'):
+                raise HTTPException(422, '请先上传视频')
+            if target is not None:
+                project['target'] = target
+            return queue_job(project, automatic=True, append=append)
 
     @app.post('/api/projects/{pid}/exports')
     def start_export(pid: str):
@@ -447,13 +624,15 @@ def create_app(data_dir=None):
     def review_media(pid: str):
         from app.evaluation import fingerprint
         project=read(project_path(pid))
+        project = find_source(project, None)
         source=project_path(pid).parent / project['source_name']
         return dict(sha256=fingerprint(source),duration=project['duration'],name=project['name'])
 
     @app.get('/api/projects/{pid}/exports')
     def list_exports(pid: str):
         read(project_path(pid))
-        return [j for p in exports.glob('*/job.json') if (j := read(p))['project_id'] == pid]
+        paths = sorted(exports.glob('*/job.json'), key=lambda p: p.stat().st_mtime_ns)
+        return [j for p in paths if (j := read(p))['project_id'] == pid]
 
     @app.get('/api/exports/{jid}')
     def download(jid: str):

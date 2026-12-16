@@ -115,7 +115,8 @@ def plan_from_scores(frames, duration, backtrack_enabled=True):
             selected.append((start, end))
         if len(selected) >= limit:
             break
-    candidates = [dict(start=s, end=e) for s, e in sorted(selected)]
+    scores = {(s, e): score for score, s, e in windows}
+    candidates = [dict(start=s, end=e, score=scores[s, e]) for s, e in sorted(selected)]
     tail = dict(start=max(0, duration - 10), end=duration,
                 reason='recording_habit_tail', semantic_event_verified=False)
     intervals = [(max(0, s - 2), min(duration, e + 2), 'model')
