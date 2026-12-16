@@ -27,7 +27,7 @@ def detector():
     return ort.InferenceSession(str(model), options, providers=['CPUExecutionProvider'])
 
 
-def frame_scores(source):
+def frame_scores(source, disc_observations=None):
     network = detector()
     mean = np.array([103.53, 116.28, 123.675], dtype=np.float32)
     std = np.array([57.375, 57.12, 58.395], dtype=np.float32)
@@ -44,7 +44,11 @@ def frame_scores(source):
                 frame = np.frombuffer(data, dtype=np.uint8).reshape(416, 416, 3)
                 tensor = ((frame - mean) / std).transpose(2, 0, 1)[None]
                 outputs = network.run(None, {network.get_inputs()[0].name: tensor})
-                person = max(float(out[0, :, 0].max()) for out in outputs if out.shape[-1] == 80)
+                classes = [output for output in outputs if output.shape[-1] == 80]
+                if disc_observations is not None:
+                    confidence = max(float(output[0, :, 29].max()) for output in classes)
+                    disc_observations.append(dict(time=len(scores)/2,confidence=confidence,source='detected',visible=confidence>=0.35))
+                person = max(float(output[0, :, 0].max()) for output in classes)
                 boxes = player_boxes(outputs)
                 gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
                 movement = 0 if previous is None else motion_score(previous, gray, previous_boxes, boxes)
@@ -58,8 +62,31 @@ def frame_scores(source):
 
 
 def build_plan(source, duration):
-    frames = frame_scores(source)
-    plan = plan_from_scores(frames, duration, backtrack_enabled=os.environ.get('PANJIAN_START_BACKTRACK', '1') != '0')
+    from app.turns import split_turns, plan_from_turns, proxy_events
+    if os.environ.get('PANJIAN_TURN_PLAN','1') == '0':
+        frames = frame_scores(source)
+        plan = plan_from_scores(frames, duration, backtrack_enabled=os.environ.get('PANJIAN_START_BACKTRACK', '1') != '0')
+    else:
+        observations=[]
+        frames=frame_scores(source, observations)
+        # Disc absence is uncertainty, never a landing or turnover event.
+        uncertain=[];begin=None
+        for i,obs in enumerate(observations+[dict(visible=True)]):
+            if not obs['visible'] and begin is None:begin=i/2
+            if obs['visible'] and begin is not None:
+                uncertain.append(dict(start=begin,end=min(duration,i/2),source='proxy',kind='disc_unobserved',
+                                      reason='未检出飞盘，盘可能在画外或检测漏失，不据此结束回合'))
+                begin=None
+        events=proxy_events(frames,duration)
+        turns=split_turns(events,duration,uncertain)
+        plan=plan_from_turns(turns,duration,frames,speed_ramp=os.environ.get('PANJIAN_SPEED_RAMP','1')!='0')
+        from app.evaluation import fingerprint
+        plan['source_sha256']=fingerprint(source)
+        plan['disc_evidence']=dict(source='detected',class_index=29,threshold=0.35,sampled_frames=len(observations),
+                                   detected_frames=sum(o['visible'] for o in observations),
+                                   longest_no_detection_seconds=max((u['end']-u['start'] for u in uncertain),default=0),
+                                   recall=None,recall_reason='没有独立可见性标注，检出覆盖不等于召回率',
+                                   boundary_mode='activity_proxy',observations=observations)
     plan['motion_method'] = 'player_area_camera_compensated_v1'
     plan['transition_motion'] = [round(float(row[1]), 2) for row in frames]
     return plan

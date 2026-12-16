@@ -2,6 +2,8 @@
 import math
 from typing import Literal
 
+from app.speed import clip_duration
+
 Effect = Literal['cut', 'fade', 'slideleft', 'fadeblack', 'wipeleft']
 
 
@@ -41,7 +43,7 @@ def plan_transitions(clips, motion, overrides=()):
         recommended, reason = _recommend(left, right, motion)
         override = choices.get((left['id'], right['id']))
         effect = override or recommended
-        lengths = [(c['end'] - c['start']) / c.get('speed', 1) for c in (left, right)]
+        lengths = [clip_duration(c) for c in (left, right)]
         frames = math.floor(30 * min(0.3, min(lengths) / 2) + 1e-8)
         if frames < 2:
             effect, reason = 'cut', '片段过短，直接切换'

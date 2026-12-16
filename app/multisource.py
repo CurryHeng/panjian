@@ -1,4 +1,6 @@
 """Source-local time ranges and project-wide highlight selection."""
+import hashlib
+
 from fastapi import HTTPException
 
 from app.media import output_timeline
@@ -23,11 +25,30 @@ def select_batch(sources, plans, target):
     order = {s['source_id']: i for i, s in enumerate(sources)}
     motion = {sid: p['transition_motion'] for sid, p in plans.items() if 'transition_motion' in p}
     rows = []
+    groups = []
     for sid, plan in plans.items():
+        # Keep the two protected terminal turns of a fast break together.
+        protected = set(plan.get('retention', {}).get('protected_turn_ids', []))
+        chain = []
+        peaks = {t['id']: t['motion_peak']['value'] for t in plan.get('turns', [])
+                 if t['motion_peak']['source'] != 'assumed'}
         for clip in plan['clips']:
-            score = max((w['score'] for w in plan['candidates']
-                         if clip['start'] <= w['start'] and w['end'] <= clip['end']), default=None)
-            rows.append(dict(clip=dict(clip, source_id=sid), score=score, decision='tail_only'))
+            item = dict(clip, source_id=sid)
+            if 'turns' in plan:
+                # Identical time ranges on different recordings share a main-branch turn ID.
+                item['id'] = hashlib.sha256(f"{sid}:{clip['id']}".encode()).hexdigest()[:32]
+                score = max((peaks[t] for t in clip['turn_ids'] if t in peaks), default=None)
+            else:
+                score = max((w['score'] for w in plan['candidates']
+                             if clip['start'] <= w['start'] and w['end'] <= clip['end']), default=None)
+            row = dict(clip=item, score=score, decision='tail_only')
+            rows.append(row)
+            if len(protected) > 1 and protected.intersection(clip.get('turn_ids', [])):
+                chain.append(row)
+            else:
+                groups.append([row])
+        if chain:
+            groups.append(chain)
 
     def position(c):
         return order[c['source_id']], c['start']
@@ -37,38 +58,36 @@ def select_batch(sources, plans, target):
         timeline = output_timeline(clips, edges)
         return edges, timeline[-1]['output_end'] if timeline else 0
 
-    ranked = sorted((r for r in rows if r['score'] is not None),
-                    key=lambda r: (-r['score'], position(r['clip'])))
+    def priority(group):
+        peak = max(row['score'] for row in group if row['score'] is not None)
+        return -peak, position(group[0]['clip'])
+
+    ranked = sorted((g for g in groups if any(r['score'] is not None for r in g)), key=priority)
     chosen = []
-    # Reserve a first pass for distinct sources. If a long candidate cannot fit,
-    # a shorter candidate from that same source may still enter this pass.
     represented = set()
     repeats = []
-    for row in ranked:
-        sid = row['clip']['source_id']
-        if sid in represented:
-            repeats.append(row)
-            continue
-        trial = sorted(chosen + [row['clip']], key=position)
-        if len(chosen) < 100 and measure(trial)[1] <= target + 1e-8:
-            chosen = trial
-            represented.add(sid)
-            row['decision'] = 'selected'
-        else:
-            row['decision'] = 'clip_limit' if len(chosen) >= 100 else 'over_budget'
-    for row in repeats:
-        if len(chosen) >= 100:
-            row['decision'] = 'clip_limit'
-            continue
-        trial = sorted(chosen + [row['clip']], key=position)
-        if measure(trial)[1] <= target + 1e-8:
-            chosen = trial
-            row['decision'] = 'selected'
-        else:
-            row['decision'] = 'over_budget'
+    # First give each source a chance, then fill spare time with repeat sources.
+    for candidates in (ranked, repeats):
+        for group in candidates:
+            sid = group[0]['clip']['source_id']
+            if candidates is ranked and sid in represented:
+                repeats.append(group)
+                continue
+            trial = sorted(chosen + [row['clip'] for row in group], key=position)
+            if len(trial) > 100:
+                decision = 'clip_limit'
+            elif measure(trial)[1] > target + 1e-8:
+                decision = 'over_budget'
+            else:
+                chosen = trial
+                represented.add(sid)
+                decision = 'selected'
+            for row in group:
+                row['decision'] = decision
     if ranked and not chosen:
-        ranked[0]['decision'] = 'keep_whole'
-        chosen = [ranked[0]['clip']]
+        for row in ranked[0]:
+            row['decision'] = 'keep_whole'
+            chosen.append(row['clip'])
     edges, duration = measure(chosen)
     return dict(schema_version=4, strategy='global_motion_diverse', sources=sources, plans=plans,
                 target=target, decisions=rows, clips=chosen, transitions=edges,

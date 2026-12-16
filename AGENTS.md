@@ -1,6 +1,6 @@
 # 盘见 PANJIAN — 协作说明
 
-运动视频集锦 AI 剪辑工具。当前只有本机运行的单页工作台。
+运动视频集锦 AI 剪辑工具。本机服务分别提供封面和剪辑工作台。
 本文件是本仓库所有编码助手（Codex / Claude / Cursor 等）的入口，**改界面前必须先读完
 [docs/ui-design.md](docs/ui-design.md)**。
 
@@ -12,12 +12,12 @@ python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8765
 ```
 
 只看界面、不跑后端：`python -m http.server 8766 --bind 127.0.0.1 --directory app`
-，访问 http://127.0.0.1:8766/static/index.html 。
+，分别访问 /static/landing.html 和 /static/index.html 。验证页面跳转请启动 FastAPI。
 
 ## 目录
 
 - `app/main.py` FastAPI 路由；`app/media.py` ffmpeg 探测与导出；`app/highlights.py` AI 选段
-- `app/static/index.html` 唯一页面；`app/static/app.js` 前端逻辑（原生 JS，无构建）
+- `app/static/landing.html` 封面；`app/static/index.html` 工作台；`app/static/app.js` 前端逻辑（原生 JS，无构建）
 - `app/static/style.css` 只是入口，真实样式在 `app/static/css/` 下按模块拆分
 - `docs/ui-design.md` **视觉规范，改动前必读**
 

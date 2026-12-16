@@ -1,14 +1,26 @@
 /* Independent preview transport; existing source editing and export remain intact. */
 (() => {
   'use strict';
+  const getCatchPlan = typeof module !== 'undefined' && module.exports
+    ? require('./catch-highlight.js').catchSpeedPlan : catchSpeedPlan;
   function planClips(items, transitions = []) {
     let cursor = 0;
     return items.map((c,i) => {
       const speed = c.speed ?? 1;
       if (![c.start,c.end,speed].every(Number.isFinite) || c.start < 0 || c.end <= c.start || speed < 0.5 || speed > 2) throw new Error('请先修正片段范围和速度');
       cursor -= transitions[i-1]?.duration || 0;
-      const row = {...c, speed, outputStart:cursor};
-      cursor += (c.end-c.start)/speed;
+      const speedPlan = c.catch_highlight ? getCatchPlan(c) : c.speed_plan;
+      if (c.catch_highlight && !speedPlan.length) throw new Error('触盘前后各需保留至少 0.5 秒');
+      const sections = speedPlan?.length ? speedPlan.map(s => ({...s,speed:s.speed*speed})) : [{start:c.start,end:c.end,speed}];
+      let sourceCursor = c.start;
+      for (const section of sections) {
+        if (![section.start,section.end,section.speed].every(Number.isFinite) || Math.abs(section.start-sourceCursor)>0.00001 || section.end<=section.start || section.end>c.end+0.00001 || section.speed<(c.catch_highlight ? 0.15 : 0.25) || section.speed>4) throw new Error('分段变速计划无效，请重新生成或调整片段');
+        section.outputStart = cursor;
+        cursor += (section.end-section.start)/section.speed;
+        section.outputEnd = cursor; sourceCursor=section.end;
+      }
+      if (Math.abs(sourceCursor-c.end)>0.00001) throw new Error('分段变速未完整覆盖片段');
+      const row = {...c, speed, sections, outputStart:sections[0].outputStart};
       return {...row, outputEnd:cursor};
     });
   }
@@ -17,7 +29,9 @@
     const position = Math.max(0,Math.min(total,seconds));
     const index = Math.max(0,plan.findIndex((c,i) => position < c.outputEnd || i === plan.length-1));
     const clip = plan[index];
-    return clip ? {index, position, source:clip.start+(position-clip.outputStart)*clip.speed} : null;
+    if (!clip) return null;
+    const section = clip.sections?.find((s,i) => position<s.outputEnd || i===clip.sections.length-1);
+    return {index,position,source:section ? section.start+(position-section.outputStart)*section.speed : clip.start+(position-clip.outputStart)*clip.speed};
   }
   function musicPosition(seconds, start, duration) { return (start+seconds)%duration; }
   function musicGain(seconds,total,mix) {
@@ -27,14 +41,37 @@
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {planClips,locate,musicPosition,musicGain}; return;
   }
+  function sectionAt(c,seconds) { return c.sections.find((s,i) => seconds<s.outputEnd || i===c.sections.length-1); }
   const video = $('mix-video'), audio = $('mix-audio'), slider = $('mix-position');
+  const canvas = $('mix-crop'), context = canvas.getContext('2d');
   let plan = [], mix = null, track = null, key = '', active = false, changing = false;
   let position = 0, index = 0, controller = null, frame = 0, lastSync = 0;
   const total = () => plan.at(-1)?.outputEnd || 0;
+  function drawCatch(clip) {
+    const highlight = clip?.catch_highlight;
+    if (!highlight || video.readyState < 2) {
+      canvas.hidden = true;
+      return;
+    }
+    const width = video.videoWidth, height = video.videoHeight;
+    const scale = Math.min(1, 960 / Math.max(width, height));
+    const outWidth = Math.round(width * scale), outHeight = Math.round(height * scale);
+    if (canvas.width !== outWidth || canvas.height !== outHeight) {
+      canvas.width = outWidth;
+      canvas.height = outHeight;
+    }
+    const {x, y, size} = catchFraming(highlight, video.currentTime);
+    context.drawImage(video, x * width, y * height, size * width, size * height, 0, 0, outWidth, outHeight);
+    canvas.hidden = false;
+  }
   const editKey = () => JSON.stringify([project?.id,clips,manualSelections(),readMix()]);
   function clock() {
     slider.value = position;
     $('mix-clock').textContent = `${time(position)} / ${time(total())}`;
+  }
+  function playingMessage() {
+    const overlap = plan.some((clip, i) => i > 0 && clip.outputStart < plan[i - 1].outputEnd);
+    return `正在预览第 ${index + 1} / ${plan.length} 段${overlap ? '，已计入转场时长，转场效果见成片' : ''}`;
   }
   function controls() {
     const available = Boolean(project && clips.length && !busy);
@@ -49,7 +86,7 @@
     if (message) $('mix-state').textContent = message;
   }
   function reset(message) {
-    pause(message); position = 0; plan = []; key = ''; slider.max = 0; clock(); controls();
+    pause(message); position = 0; plan = []; key = ''; slider.max = 0; drawCatch(null); clock(); controls();
   }
   function fail(error) {
     if (error.name === 'AbortError') return;
@@ -89,19 +126,20 @@
     if (!target) return;
     position = target.position; index = target.index; clock(); gains();
     const source = sourceUrl(plan[index]);
-    if (video.getAttribute('src') !== source) video.src = source;
-    video.playbackRate = plan[index].speed; video.preservesPitch = true;
+    if (video.getAttribute('src') !== source) { video.src = source; video.load(); }
+    video.playbackRate = sectionAt(plan[index],position).speed; video.preservesPitch = true;
     try {
       const seeks = [seek(video,target.source,signal)];
       if (track) seeks.push(seek(audio,musicPosition(position,mix.start,track.duration),signal));
       await Promise.all(seeks);
       if (signal.aborted) return;
+      drawCatch(plan[index]);
       changing = false;
       if (play && active) {
         await Promise.all([video.play(),...(track ? [audio.play()] : [])]);
         if (signal.aborted) return;
         if (!active) { video.pause(); audio.pause(); return; }
-        $('mix-state').textContent = `正在预览第 ${index+1} / ${plan.length} 段`;
+        $('mix-state').textContent = playingMessage();
         frame = requestAnimationFrame(tick);
       }
     } catch (error) { if (!signal.aborted) fail(error); }
@@ -110,7 +148,11 @@
     if (!active || changing) return;
     if (busy || key !== editKey()) { reset('设置已变化，请重新播放混剪预览。'); return; }
     const c = plan[index];
-    position = Math.max(c.outputStart,Math.min(c.outputEnd,c.outputStart+(video.currentTime-c.start)/c.speed));
+    const section = c.sections.find((s,i) => video.currentTime<s.end || i===c.sections.length-1);
+    video.playbackRate=section.speed;
+    drawCatch(c);
+    position = section.outputStart+(video.currentTime-section.start)/section.speed;
+    position = Math.max(c.outputStart,Math.min(c.outputEnd,position));
     clock(); gains();
     if (video.currentTime >= c.end-0.01 || video.ended) {
       if (index === plan.length-1) { position = total(); pause('预览结束。可回到开头或调整设置后重播。'); }
@@ -153,7 +195,7 @@
     if (active) { audio.pause(); if (!changing) $('mix-state').textContent = '画面缓冲中，配乐已同步暂停…'; }
   });
   video.addEventListener('playing',() => {
-    if (active && !changing) $('mix-state').textContent = `正在预览第 ${index+1} / ${plan.length} 段`;
+    if (active && !changing) $('mix-state').textContent = playingMessage();
     if (active && !changing && track) {
       audio.currentTime = musicPosition(position,mix.start,track.duration);
       const current = controller;
@@ -176,5 +218,36 @@
   }).observe($('save'),{attributes:true,attributeFilter:['disabled']});
   document.addEventListener('visibilitychange',() => { if (document.hidden && active) pause('切到后台，预览已暂停。'); });
   window.addEventListener('pagehide',() => pause());
+  function refreshRampEditor() {
+    document.querySelectorAll('.clip').forEach((card,i) => {
+      const clip=clips[i]; if (!clip) return;
+      if (clips[i + 1]?.catch_highlight) card.querySelector('[data-action=merge]').disabled = true;
+      if (!clip.speed_plan?.length && !clip.catch_highlight) return;
+      if (clip.catch_highlight) {
+        for (const key of ['start', 'end']) card.querySelector(`[data-key=${key}]`).disabled = true;
+      }
+      for (const action of ['extend','merge']) {
+        const button=card.querySelector(`[data-action=${action}]`);
+        button.disabled=true; button.title='先恢复整段速度，再修改或合并回合范围';
+      }
+      if (!card.querySelector('.reset-speed-plan')) {
+        const button=document.createElement('button');button.type='button';button.className='reset-speed-plan';
+        button.textContent = clip.catch_highlight ? '移除推进慢放' : '恢复整段速度';
+        button.disabled=busy;
+        button.onclick=() => {
+          delete clip.speed_plan;
+          delete clip.catch_highlight;
+          dirty=true;
+          reset('效果已移除，请重新预览。');
+          render();
+        };
+        card.querySelector('.clip-actions').append(button);
+      }
+      card.querySelector('.reset-speed-plan').disabled=busy;
+    });
+  }
+  new MutationObserver(refreshRampEditor).observe($('clips'),{childList:true,subtree:true});
+  new MutationObserver(refreshRampEditor).observe($('save'),{attributes:true,attributeFilter:['disabled']});
+  refreshRampEditor();
   controls();
 })();

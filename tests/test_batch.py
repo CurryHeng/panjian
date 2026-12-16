@@ -139,3 +139,51 @@ def test_shared_budget_prefers_new_sources_before_repeats():
     result = select_batch(sources, plans, 90)
     assert [c['source_id'] for c in result['clips']] == ['a', 'b', 'c']
     assert result['estimated_duration'] == 44
+
+
+def test_turns_share_budget_without_id_collisions_or_split_fast_breaks():
+    from app.multisource import select_batch
+    from app.turns import split_turns, plan_from_turns
+
+    turns = split_turns([dict(time=t, kind='ground', source='detected') for t in (20, 38)], 40)
+    plan = plan_from_turns(turns, 40, [(1, 5, 1)] * 80, speed_ramp=False)
+    assert len(plan['clips']) == 2
+    plan['transition_motion'] = [5] * 80
+    sources = [dict(source_id=s) for s in 'ab']
+    plans = dict(a=plan, b=plan)
+    for target, count in [(5, 2), (25, 2), (40, 4)]:
+        clips = select_batch(sources, plans, target)['clips']
+        assert len(clips) == len({c['id'] for c in clips}) == count
+        assert [c['source_id'] for c in clips] == list('aabb')[:count]
+
+
+def test_mixed_render_with_ramp_catch_and_transition(tmp_path):
+    import json
+    from app.media import output_timeline
+
+    with TestClient(create_app(tmp_path)) as client:
+        url = batch(client)
+        add(client, url, video(tmp_path))
+        a, b = add(client, url, video(tmp_path, True)).json()['sources']
+        clips = [
+            dict(id='a', source_id=a['source_id'], start=0, end=2, source='proxy', turn_ids=['t1'],
+                 speed_plan=[dict(start=0, end=1, speed=0.5, source='proxy'),
+                             dict(start=1, end=2, speed=2, source='proxy')]),
+            dict(id='b', source_id=b['source_id'], start=0, end=2,
+                 catch_highlight=dict(kind='layout', impact=1, x=0.5, y=0.5, zoom=2))]
+        clips[0]['speed_plan'][0]['end'] = 0.9
+        assert client.put(url+'/clips', json=dict(clips=clips)).status_code == 422
+        clips[0]['speed_plan'][0]['end'] = 1
+        edges = [dict(left='a', right='b', override='fade')]
+        saved = client.put(url+'/clips', json=dict(clips=clips, transitions=edges)).json()
+        assert saved['clips'][0]['turn_ids'] == ['t1']
+        assert saved['clips'][1]['catch_highlight']['kind'] == 'layout'
+        job = wait(client, client.post(url+'/exports').json())
+        assert job['status'] == 'completed', job
+        report = json.loads((tmp_path/'exports'/job['id']/'render-plan.json').read_text(encoding='utf8'))
+        timeline = report['output_timeline']
+        assert timeline == output_timeline(saved['clips'], saved['transitions'])
+        assert [c['source_id'] for c in timeline] == [a['source_id'], b['source_id']]
+        assert [len(c['speed_plan']) for c in timeline] == [2, 5]
+        assert timeline[1]['output_start'] == pytest.approx(2.2)
+        assert report['output_duration'] == pytest.approx(timeline[-1]['output_end'], abs=0.15)

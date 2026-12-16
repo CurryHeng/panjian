@@ -1,7 +1,17 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {planClips,locate,musicPosition,musicGain} = require('../app/static/mix-preview.js');
+const {catchFraming} = require('../app/static/catch-highlight.js');
 const near = (a,b) => assert.ok(Math.abs(a-b)<0.00001,`${a} != ${b}`);
+test('a catch plays at 0.3× on contact and restores the full frame afterwards', () => {
+  const catch_highlight = {kind: 'sky', impact: 11, x: 0.9, y: 0.6, zoom: 4};
+  const [clip] = planClips([{start: 10.25, end: 11.85, catch_highlight}]);
+  assert.ok(clip.outputEnd < 5);
+  near(clip.sections[2].speed, 0.3);
+  near(locate([clip], clip.sections[2].outputStart + 0.14 / 0.3).source, 11);
+  assert.deepEqual(catchFraming(catch_highlight, 11), {x: 0.75, y: 0.475, size: 0.25});
+  assert.equal(catchFraming(catch_highlight, 11.8).size, 1);
+});
 test('reordered and mixed-speed clips map output time to the correct source',() => {
   const plan = planClips([{start:90,end:92,speed:0.5},{start:10,end:16,speed:2},{start:0,end:1}]);
   assert.deepEqual(plan.map(c=>[c.outputStart,c.outputEnd]),[[0,4],[4,7],[7,8]]);
@@ -25,4 +35,23 @@ test('fades match export clipping for short mixes; original gain is independent'
   near(musicGain(5,10,mix),0.8); near(musicGain(9,10,mix),0.4); near(musicGain(10,10,mix),0);
   near(musicGain(0.25,1,mix),0.4); near(musicGain(0.5,1,mix),0.8);
   near(musicGain(0,2,{...mix,fade_in:0,fade_out:0}),0.8);
+});
+
+test('piecewise slow-fast timing matches source positions without flattening the ramp',()=>{
+ const plan=planClips([{start:10,end:13,speed:1,speed_plan:[{start:10,end:11,speed:0.5},{start:11,end:13,speed:2}]}]);
+ near(plan[0].outputEnd,3);
+ near(locate(plan,1).source,10.5);near(locate(plan,2).source,11);near(locate(plan,2.5).source,12);
+ assert.throws(()=>planClips([{start:0,end:2,speed_plan:[{start:1,end:2,speed:1}]}]));
+});
+
+test('the next clip is already inside its first speed section after a transition', () => {
+  const plan = planClips([
+    {start: 0, end: 2},
+    {start: 10, end: 12, speed_plan: [
+      {start: 10, end: 11, speed: 0.5}, {start: 11, end: 12, speed: 2},
+    ]},
+  ], [{duration: 0.3}]);
+  near(plan[1].outputStart, 1.7);
+  near(plan[1].outputEnd, 4.2);
+  near(locate(plan, 2).source, 10.15);
 });

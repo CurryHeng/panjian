@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>盘见 · 运动集锦 AI 剪辑</title><link rel="stylesheet" href="/static/style.css"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>剪辑工作台 · 盘见</title><link rel="stylesheet" href="/static/style.css"></head>
 <body>
 <header class="topbar">
   <a class="brand" href="/"><b>盘见</b><small>PANJIAN STUDIO</small></a>
@@ -9,21 +9,15 @@
     <span class="nav muted">AI 回合推荐<small>本机运行</small></span>
     <span class="nav muted">讲解创作<small>规划中</small></span>
   </nav>
-  <div class="top-meta"><span class="dot"></span>本地素材 · 本机处理<a href="/docs" target="_blank" rel="noopener">API ↗</a><span class="badge">自动集锦版</span></div>
+  <div class="top-meta"><span class="dot"></span>本地素材 · 本机处理<a href="/docs" target="_blank" rel="noopener">API ↗</a></div>
+  <a class="home-link" href="/">返回首页</a>
 </header>
 <main>
-<section class="hero">
-  <div class="hero-copy">
-    <div class="eyebrow">YOUR GAME. YOUR STORY.</div>
-    <h1><span class="l1">MAKE EVERY</span><span class="l2">PLAY</span><span class="l3">WORTH REPLAYING<i>.</i></span></h1>
-    <p class="sub">让每一次配合，值得回看。选择完整回合，保留场上故事，剪出你的运动集锦。</p>
-  </div>
   <section class="import-bar">
     <div class="import-text"><strong>上传比赛视频（可多选）<br>自动生成精彩集锦</strong><p>MP4 / MOV / MKV / WebM / AVI / M4V · 单文件最大 2 GiB</p></div>
     <label class="duration-field">多视频目标时长 <input id="target-seconds" type="number" min="1" step="1" value="60"> 秒</label>
     <label class="button primary" id="upload-label">新建集锦（可多选） →<input id="file" multiple type="file" accept="video/*,.mkv,.m4v" hidden></label>
   </section>
-</section>
 <div class="project-picker"><label for="projects">当前项目</label><select id="projects"><option value="">还没有素材，请先导入视频</option></select><span id="metadata"></span></div>
 <section id="source-tools" aria-label="项目素材" hidden>
   <label for="sources">原片</label><select id="sources"></select>
@@ -54,9 +48,23 @@
     </div>
     <p class="hint">先保留接盘前的配合，再确定结束位置。可在初版集锦上增删和调整片段。</p>
   </section>
+  <section class="clip-builder catch-builder" aria-labelledby="catch-heading">
+    <div class="section-heading"><h2 id="catch-heading">接盘高光</h2></div>
+    <div class="catch-fields">
+      <label>动作类型<select id="catch-kind"><option value="sky">Sky · 腾空接盘</option><option value="layout">Layout · 飞扑接盘</option></select></label>
+      <label>触盘时间（秒）<input id="catch-impact" type="number" min="0" step="0.01" placeholder="0.00"></label>
+      <label>推进倍率<input id="catch-zoom" type="number" min="1.25" max="5" step="0.05" value="3.2" required></label>
+    </div>
+    <div class="clip-actions">
+      <button id="catch-mark" type="button" disabled>使用当前时间</button>
+      <button id="catch-focus" type="button" aria-pressed="false" disabled>选择推进中心</button>
+      <button id="catch-add" class="button primary" type="button" disabled>添加接盘高光</button>
+    </div>
+    <p id="catch-status" class="hint" role="status">定位触盘帧，在素材画面点选球员和飞盘之间的位置。</p>
+  </section>
   <section class="mix-preview-panel" aria-labelledby="mix-preview-heading">
     <div class="section-heading"><h2 id="mix-preview-heading">混剪预览</h2><span>无需等待导出</span></div>
-    <div class="screen"><video id="mix-video" preload="metadata" playsinline aria-label="按选段顺序预览变速与配乐"></video></div>
+    <div class="screen"><video id="mix-video" preload="metadata" playsinline aria-label="按选段顺序预览变速与配乐"></video><canvas id="mix-crop" hidden aria-hidden="true"></canvas></div>
     <audio id="mix-audio" preload="metadata" hidden></audio>
     <div class="clip-actions"><button id="mix-play" type="button" disabled>播放混剪</button><button id="mix-stop" type="button" disabled>回到开头</button></div>
     <label class="hint" for="mix-position">成片位置 <output id="mix-clock" aria-live="off">00:00.0 / 00:00.0</output></label>
@@ -103,5 +111,5 @@
 </section>
 </div>
 <div id="notice" role="status" aria-live="polite"></div>
-<footer>集锦基于人物和画面运动推荐，可在生成后调整选段。 · 题图：Jeffrey F Lin / Unsplash</footer>
-</main><script src="/static/transitions.js"></script><script src="/static/app.js"></script><script src="/static/batch.js"></script><script src="/static/mix-preview.js"></script></body></html>
+<footer>集锦基于人物和画面运动推荐，可在生成后调整选段。</footer>
+</main><script src="/static/transitions.js"></script><script src="/static/app.js"></script><script src="/static/batch.js"></script><script src="/static/catch-highlight.js"></script><script src="/static/mix-preview.js"></script></body></html>
