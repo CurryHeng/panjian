@@ -35,7 +35,13 @@
     <a class="text-button" id="combined-download" download>下载完整集锦</a>
   </section>
   <div class="section-heading"><h2>素材预览</h2><span id="source-name">等待导入</span></div>
-  <div class="screen"><video id="video" controls preload="metadata" playsinline></video><div id="empty"><div class="disc">00</div><h3>故事从场上开始</h3><p>导入视频后，在播放器中定位精彩回合。</p></div></div>
+  <div class="screen"><video id="video" controls preload="metadata" playsinline></video><div id="empty"><div class="disc">00</div><h3>故事从场上开始</h3><p>导入视频后，在播放器中定位精彩回合。</p></div>
+    <div id="layout-loader" hidden aria-hidden="true">
+      <img alt="" data-src="/static/media/loader-cartoon.jpg">
+      <video id="layout-animation" muted loop playsinline preload="none" data-src="/static/media/loader-cartoon.mp4" hidden></video>
+      <span id="layout-stage">正在导入视频…</span>
+    </div>
+  </div>
   <div class="viewer-foot"><span>原始素材保持不变</span><span id="playhead">00:00.0</span></div>
   <div class="timeline-wrap"><div class="tl-label"><span>TIMELINE</span><span>点击轨道跳转 · 荧光色块为已选回合</span></div><div class="timeline" id="timeline"><div class="tl-track" id="tl-track"></div><div class="tl-head" id="tl-head"></div></div></div>
   <section class="clip-builder">

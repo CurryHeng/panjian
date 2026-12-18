@@ -80,6 +80,7 @@ async function importBatch(files, append = false) {
   if (append && clips.length && !confirm('将所有原片一起筛选并生成一条新集锦，替换当前选段和转场。之前导出的成片仍可下载。继续吗？')) return;
   if (!append && dirty && !confirm('当前有未保存的修改，仍要新建混剪项目吗？')) return;
   busy = true; status();
+  setLayoutLoading(true, '正在导入视频…', true);
   uploadErrors = [];
   try {
     const target = targetSeconds();
@@ -88,6 +89,7 @@ async function importBatch(files, append = false) {
     const url = '/api/projects/'+batch.id;
     let imported = 0;
     for (const [i,file] of files.entries()) {
+      setLayoutLoading(true, `正在导入 ${i+1} / ${files.length}`);
       batchProgress('正在导入 '+(i+1)+' / '+files.length+' · '+file.name);
       try {
         if (file.size > 2 * 1024 ** 3) throw new Error('超过 2 GiB');
@@ -129,6 +131,7 @@ $('remove-source').onclick = async () => {
 $('regenerate').onclick = async () => {
   if (clips.length && !confirm('重新筛选将替换当前选段和转场，继续吗？')) return;
   busy = true; status();
+  setLayoutLoading(true, "正在重新筛选回合…");
   try {
     const target = targetSeconds();
     if (dirty) await save();

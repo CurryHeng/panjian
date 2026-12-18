@@ -16,3 +16,20 @@ def test_landing_and_editor_are_separate(tmp_path):
         for control in ('file', 'projects', 'video', 'timeline', 'export'):
             assert editor.text.count(f'id="{control}"') == 1
         assert editor.text.count('/static/app.js') == 1
+
+
+def test_workbench_loader_is_hidden_and_served(tmp_path):
+    with TestClient(create_app(tmp_path)) as client:
+        editor = client.get('/workspace').text
+        assert editor.count('id="layout-loader"') == 1
+        assert 'id="layout-loader" hidden aria-hidden="true"' in editor
+        assert 'id="layout-animation" muted loop playsinline preload="none"' in editor
+        assert 'id="job" aria-live="polite"' in editor
+        for ext, mime, budget in [('mp4', 'video/mp4', 1500000),
+                                  ('jpg', 'image/jpeg', 500000)]:
+            url = '/static/media/loader-cartoon.' + ext
+            assert f'data-src="{url}"' in editor
+            asset = client.get(url)
+            assert asset.status_code == 200
+            assert asset.headers['content-type'].startswith(mime)
+            assert 0 < len(asset.content) <= budget
