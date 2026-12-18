@@ -14,23 +14,31 @@
   <aside class="library">
     <button id="toggle-assets" class="button secondary" aria-expanded="false">展开</button>
     <h2>素材库 <small>本机处理</small></h2>
-    <label class="button secondary" id="upload-label" tabindex="0" role="button">＋ 导入比赛视频<input id="file" multiple type="file" accept="video/*,.mkv,.m4v" hidden></label>
-    <p class="hint">可多选 · 每条不超过 2 GiB · 保留原片</p>
+    <label class="button secondary" id="upload-label" tabindex="0" role="button">新建 AI 集锦<input id="file" multiple type="file" accept="video/*,.mkv,.m4v" hidden></label>
+    <p class="hint">导入可多选 · 单条上限 2 GiB · 保留原片</p>
     <label class="duration-field">多视频目标时长 <input id="target-seconds" type="number" min="1" step="1" value="60"> 秒</label>
-    <div id="batch-progress" role="status"></div>
+    <div class="tabs library-tabs" hidden>
+      <button id="show-picks">入选片段 <span id="selection-info"></span></button>
+      <button id="show-assets">全部原片</button>
+    </div>
+    <section id="picked-panel" hidden>
+      <p class="hint" id="pick-description"></p>
+      <div id="picks"></div>
+      <button id="more-assets" class="button secondary">从原片补选</button>
+    </section>
+    <section id="asset-panel">
+    <p id="asset-guide" class="hint" hidden>点击原片选取范围，或拖到导轨、点「＋」添加整段。</p>
     <div id="asset-list"></div>
     <div id="metadata"></div>
     <section id="source-tools" aria-label="项目素材" hidden>
   <label for="sources">原片</label><select id="sources"></select>
-  <button id="append" class="button secondary">追加并合剪</button>
+  <button id="append" class="button secondary">追加并重新初剪</button>
   <input id="append-files" type="file" multiple accept="video/*,.mkv,.m4v" hidden>
   <button id="remove-source" class="button secondary">移除原片</button>
   <button id="regenerate" class="button secondary">重新筛选并生成</button>
 </section>
-    <div class="recommend"><h2>回合列表 <small id="selection-info"></small></h2>
-      <p class="hint">AI 根据人物和画面运动推荐回合，请核对原片。</p>
-      <div id="picks"></div>
-    </div>
+    </section>
+    <div id="batch-progress" role="status"></div>
   </aside>
   <section class="viewer">
     <div class="tabs views">
@@ -71,7 +79,7 @@
   </section>
   <aside class="inspector">
     <div class="tabs tools">
-      <button data-tool="shot">片段</button><button data-tool="mark">标记</button>
+      <button data-tool="shot">片段</button><button data-tool="mark">补选</button>
       <button data-tool="music">配乐</button><button data-tool="download">下载</button>
     </div>
     <div class="tool-body">
@@ -87,7 +95,7 @@
       <label>开始时间<input id="start" type="number" step="0.1" min="0" value="0"><button id="mark-start" class="text-button">使用当前播放时间</button></label>
       <span class="range-arrow">→</span>
       <label>结束时间<input id="end" type="number" step="0.1" min="0" value="0"><button id="mark-end" class="text-button">使用当前播放时间</button></label>
-      <button id="add" class="button primary" disabled>添加片段 +</button>
+      <button id="add" class="button primary" disabled>将选定范围加入导轨</button>
     </div>
     <p class="hint">先保留接盘前的配合，再确定结束位置。可在初版集锦上增删和调整片段。</p>
   </section>
@@ -140,11 +148,13 @@
 </div>
 <section class="sequence" aria-label="成片时间轴">
   <div class="transport">
-    <h2>时间轴 <span id="count">0</span></h2>
+    <h2>成片导轨 <span id="count">0</span></h2>
     <span id="total">共 0 秒</span>
     <button id="play-sequence" aria-label="播放混剪" disabled><svg viewBox="0 0 24 24"><path d="M6 3L21 12L6 21Z"/></svg></button>
     <output id="cursor">00:00.0</output>
-    <span class="guide">拖动片段调序 · 拖动边缘裁剪 · 点击接缝设置转场</span>
+    <button id="insert-file" disabled title="将本地视频追加到导轨末尾，保留已有剪辑">＋ 添加视频</button>
+    <input id="insert-files" type="file" multiple accept="video/*,.mkv,.m4v" hidden>
+    <span class="guide">拖动调序 · 拉动两端裁剪 · 点击接缝设置转场</span>
     <label class="zoom">缩放<input id="zoom" type="range" min="1" max="6" step=".25" value="1"></label>
   </div>
   <div class="lanes">

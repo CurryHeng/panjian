@@ -25,14 +25,28 @@
 .library .hint{margin-top:6px;line-height:1.7}
 .library .duration-field{display:flex;align-items:center;justify-content:space-between;margin:12px 0;font-size:12px;color:var(--muted)}
 .duration-field input{margin-left:auto;width:72px}
-#asset-list{max-height:192px;overflow:auto}
+.library-tabs{padding:0;margin:4px 0 8px;gap:22px}
+#selection-info{margin-left:4px;font-variant-numeric:tabular-nums}
+#picks{margin-block:10px}
+#picks button{padding:10px 6px}
+#picks span{font-weight:700}
+#picks small{font-variant-numeric:tabular-nums}
+#more-assets{width:100%}
+#asset-list{max-height:248px;overflow:auto;margin-top:8px}
+.asset-row{display:grid;grid-template-columns:minmax(0,1fr) 34px;align-items:center}
+#asset-list [data-insert]{display:flex;justify-content:center;padding:5px;border:1px solid var(--line);font-size:17px}
+#asset-list [data-asset]{cursor:grab}
+#asset-list [data-asset]:active{cursor:grabbing}
+#asset-list [data-asset] img{width:44px;height:36px}
 #asset-list button,#picks button{color:var(--text);background:transparent;display:flex;align-items:center;width:100%;text-align:left;gap:10px;min-width:0;padding:9px;border:none;border-left:2px solid transparent}
 #asset-list button{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px}
 #asset-list button img{width:62px;height:42px;object-fit:cover;grid-row:1/3;filter:grayscale(1) contrast(1.25)}
 #asset-list :is(span,small){grid-column:2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #asset-list span,#picks span,.views span{min-width:0;max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 #picks small{display:block;overflow:hidden;text-overflow:ellipsis}
-#picks b{font:20px var(--display);color:var(--muted)}
+#picks b{display:grid;width:54px;flex-shrink:0;gap:4px;font:18px var(--display);color:var(--muted)}
+#picks img{width:54px;height:32px;object-fit:cover;filter:grayscale(1) contrast(1.25)}
+#picks small{line-height:1.6}
 #asset-list button:hover,#picks button:hover,#asset-list [aria-pressed=true],#picks [aria-pressed=true]{background:var(--panel-2)}
 #asset-list [aria-pressed=true],#picks [aria-pressed=true]{border-color:var(--lime)}
 #picks [aria-pressed=true] b{color:var(--lime)}
@@ -40,7 +54,7 @@
 .editor #source-tools:not([hidden]){gap:6px;padding:4px 0}
 .editor #source-tools .button{font-size:12px;padding:5px 8px;flex:auto}
 .editor #sources,.editor label[for=sources]{display:none}
-.recommend,.rights{margin:16px 0 0;padding-top:14px;border-top:1px solid var(--line)}
+.rights{margin:16px 0 0;padding-top:14px;border-top:1px solid var(--line)}
 .rights{font-size:12px;color:var(--muted)}
 .tabs{display:flex;gap:20px;align-items:center;padding:0 16px;min-height:44px;border-bottom:1px solid var(--line);white-space:nowrap}
 .tabs button,.transport button{border:none;background:transparent;color:var(--muted);font-size:13px;font-weight:700;padding:10px 0;border-bottom:2px solid transparent}
@@ -106,6 +120,9 @@
 .transport{display:flex;gap:16px;align-items:center;height:50px;border-bottom:1px solid var(--line)}
 .editor #count{font:600 12px var(--body);background:var(--line);color:var(--text);padding:2px 6px}
 .editor #total,.guide,.zoom{font:12px var(--body);letter-spacing:0;color:var(--muted)}
+.transport #insert-file{color:var(--text);border:1px solid var(--line);padding:5px 10px;white-space:nowrap;background:var(--panel-2)}
+.transport #insert-file:hover:not(:disabled){border-color:var(--text)}
+#shots.inserting:after{content:"";position:absolute;top:0;bottom:0;left:clamp(0px,var(--insert),calc(100% - 3px));width:3px;background:var(--text);z-index:5;pointer-events:none}
 .transport #play-sequence{padding:0 8px;display:flex;color:var(--text);border-left:1px solid var(--line)}
 .sequence svg{width:20px;height:20px;fill:currentColor}
 #cursor{font-weight:700;letter-spacing:.5px}
@@ -182,7 +199,13 @@
   .editor .brand b{font-size:17px}
   .editor .project-picker select{font-size:12px}
   .editor .transport{gap:6px}
+  .editor .transport h2{font-size:13px}
   .editor #count{display:none}
+  .editor .transport #insert-file{font-size:12px;padding:4px 6px}
+  .editor .transport #play-sequence{padding:0 4px}
+  .editor .transport .zoom{gap:0}
+  .editor .transport .zoom input{margin:0}
+  .editor .library-tabs{padding:0}
   .editor .zoom{font-size:12px}
   .editor #zoom{width:46px}
   .mix-controls{flex-wrap:wrap;gap:4px;justify-content:space-between}
@@ -194,3 +217,12 @@
   .editor .screen #empty h3{font-size:17px}
   .editor #notice{top:56px;padding:8px;width:95%;font-size:12px;pointer-events:none}
 }
+
+@media(max-width:420px){
+  .editor .transport h2{display:none}
+  .editor .transport .zoom{margin:0;gap:4px}
+  .editor .transport #total{font-size:12px}
+  .editor #total{margin-right:0}
+  .editor .transport{justify-content:space-between}
+}
+@media(max-width:345px){.editor .transport .zoom{display:none}}

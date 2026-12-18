@@ -5,11 +5,36 @@ const EditorModel = (() => {
   }
 
   function trim(clip, edge, delta, duration) {
-    if (clip.speed_plan?.length || clip.catch_highlight) return null;
-    const value = Math.round((clip[edge] + delta * (clip.speed ?? 1)) * 100) / 100;
+    if (clip.catch_highlight) return null;
+    // Drag distance is in output seconds. Traverse the ramp from the grabbed edge.
+    const sections = clip.speed_plan?.length ? clip.speed_plan : [{...clip,speed:1}];
+    const ordered = edge === 'start' ? sections : [...sections].reverse();
+    let remaining = Math.abs(delta) * (clip.speed ?? 1);
+    let distance = 0;
+    const inward = edge === 'start' ? delta > 0 : delta < 0;
+    for (const section of ordered) {
+      const seconds = (section.end - section.start) / section.speed;
+      if (!inward || remaining <= seconds || section === ordered.at(-1)) {
+        distance += remaining * section.speed;
+        break;
+      }
+      distance += section.end - section.start;
+      remaining -= seconds;
+    }
+    const value = Math.round((clip[edge] + Math.sign(delta) * distance) * 100) / 100;
     const min = Math.min(0.1, clip.end - clip.start);
     return edge === 'start' ? Math.max(0, Math.min(clip.end - min, value))
       : Math.min(duration, Math.max(clip.start + min, value));
+  }
+
+  // Keep the original speed at each retained source instant. Extend the nearest
+  // section when the user includes material outside the recommended range.
+  function resizeRamp(sections, start, end) {
+    return sections.map((section,i) => ({
+      ...section,
+      start: i === 0 ? start : Math.max(start,section.start),
+      end: i === sections.length-1 ? end : Math.min(end,section.end)
+    })).filter(section => section.end > section.start);
   }
 
   function moveClip(items, from, to) {
@@ -23,10 +48,10 @@ const EditorModel = (() => {
     const labels = {proxy:'活动变化推断 · 盘权待核对', assumed:'规则推定 · 待核对', detected:'检测线索 · 候选回合'};
     if (labels[clip.source]) return labels[clip.source];
     const reasons = [];
-    if (clip.notes?.includes('人物框内运动量推荐')) reasons.push('人物运动量推荐');
+    if (clip.notes?.includes('人物框内运动量推荐') || clip.notes?.includes('人物与运动量推荐')) reasons.push('人物运动量推荐');
     if (clip.notes?.includes('按拍摄习惯保留')) reasons.push('片尾规则保留');
     return reasons.join(' · ');
   }
-  return {spans,trim,moveClip,evidence};
+  return {spans,trim,resizeRamp,moveClip,evidence};
 })();
 if (typeof module !== 'undefined') module.exports = EditorModel;

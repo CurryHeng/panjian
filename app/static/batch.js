@@ -75,19 +75,20 @@ function targetSeconds() {
   if (!Number.isSafeInteger(value) || value < 1) throw new Error('目标时长请填写正整数秒');
   return value;
 }
-async function importBatch(files, append = false) {
+async function importBatch(files, append = false, addToTrack = null) {
   if (busy || !files.length) return;
-  if (append && clips.length && !confirm('将所有原片一起筛选并生成一条新集锦，替换当前选段和转场。之前导出的成片仍可下载。继续吗？')) return;
+  if (addToTrack && clips.length + files.length > 100) return notice('导轨最多支持 100 个片段，请减少添加数量',true);
+  if (append && !addToTrack && clips.length && !confirm('将所有原片一起筛选并生成一条新集锦，替换当前选段和转场。之前导出的成片仍可下载。继续吗？')) return;
   if (!append && dirty && !confirm('当前有未保存的修改，仍要新建混剪项目吗？')) return;
   busy = true; status();
   setLayoutLoading(true, '正在导入视频…', true);
   uploadErrors = [];
   try {
-    const target = targetSeconds();
+    const target = addToTrack ? project.target : targetSeconds();
     if (append && dirty) await save();
     const batch = append ? project : await api('/api/batches?target='+target,{method:'POST'});
     const url = '/api/projects/'+batch.id;
-    let imported = 0;
+    const added = [];
     for (const [i,file] of files.entries()) {
       setLayoutLoading(true, `正在导入 ${i+1} / ${files.length}`);
       batchProgress('正在导入 '+(i+1)+' / '+files.length+' · '+file.name);
@@ -95,16 +96,17 @@ async function importBatch(files, append = false) {
         if (file.size > 2 * 1024 ** 3) throw new Error('超过 2 GiB');
         const form = new FormData();
         form.append('file',file);
-        await api(url+'/sources',{method:'POST',body:form});
-        imported++;
+        const updated = await api(url+'/sources',{method:'POST',body:form});
+        added.push(updated.sources.at(-1).source_id);
       } catch (error) { uploadErrors.push(file.name+' · '+error.message); }
     }
-    if (imported) await api(url+'/analyze?target='+target,{method:'POST'});
+    if (added.length && !addToTrack) await api(url+'/analyze?target='+target,{method:'POST'});
     const errors = uploadErrors;
     await refreshProjects(batch.id);
     await openProject(batch.id);
     uploadErrors = errors;
-    batchProgress(imported ? '已导入 '+imported+' 条素材' : '没有成功导入的素材，请重新选择。');
+    if (addToTrack && added.length) addToTrack(added);
+    batchProgress(added.length ? '已导入 '+added.length+' 条素材' : '没有成功导入的素材，请重新选择。');
   } catch (error) { busy = false; notice(error.message,true); }
   finally { status(); }
 }

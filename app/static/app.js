@@ -69,6 +69,7 @@ function status() {
     card.querySelector('[data-action=up]').disabled = busy || i === 0;
     card.querySelector('[data-action=down]').disabled = busy || i === clips.length-1;
   });
+  document.dispatchEvent(new Event('editor:change'));
 }
 function renderTimeline() {
   const d = sourceOf()?.duration || 0;
@@ -129,6 +130,7 @@ async function openProject(id) {
   busy = false;
   if (pending) { busy = true; monitor(pending.id); }
   else if (jobs.length && !jobs.some(j=>j.status==='completed')) $('job').textContent = jobs[jobs.length-1].error || '';
+  if (!pending) document.dispatchEvent(new CustomEvent('editor:loaded'));
   } catch (error) { busy = false; throw error; }
   finally { status(); }
 }
@@ -208,7 +210,9 @@ async function monitor(id) {
       if (job.automatic && (project.sources || job.status==='completed')) {
         project = await api(`/api/projects/${job.project_id}`); clips = project.clips; restoreTransitions(); render();
       }
-      busy = false; status(); return;
+      busy = false; status();
+      if (job.automatic) document.dispatchEvent(new CustomEvent('editor:loaded', {detail:job}));
+      return;
     }
     pollTimer = setTimeout(() => monitor(id), 1500);
   } catch (error) { busy = false; status(); notice(error.message, true); }

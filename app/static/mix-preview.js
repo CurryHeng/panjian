@@ -262,7 +262,7 @@
     });
   }
   new MutationObserver(refreshRampEditor).observe($('clips'),{childList:true,subtree:true});
-  new MutationObserver(refreshRampEditor).observe($('save'),{attributes:true,attributeFilter:['disabled']});
+  document.addEventListener('editor:change', refreshRampEditor);
   refreshRampEditor();
   controls();
 })();

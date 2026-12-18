@@ -1,6 +1,6 @@
 // Workbench adapter. Keep the existing form controls as the single edit surface.
 (() => {
-  const {spans,trim,moveClip,evidence} = EditorModel;
+  const {spans,trim,resizeRamp,moveClip,evidence} = EditorModel;
   const all = selector => [...document.querySelectorAll(selector)];
   const number = i => String(i + 1).padStart(2,'0');
   const transport = window.mixTransport;
@@ -45,8 +45,122 @@
     if (name === 'mark') preview('source');
   }
 
+  const sidebar = document.querySelector('.library');
+  const sourceNumber = c => number(project.sources ? project.sources.indexOf(sourceOf(c)) : 0);
+  const rangeLabel = c => validRange(c.start,c.end,c) ? time(c.start)+' – '+time(c.end) : '请修正起止时间';
+  function showAssets(open) {
+    document.querySelector('.library-tabs').hidden = !project;
+    $('asset-panel').hidden = !open;
+    $('asset-guide').hidden = !project;
+    $('picked-panel').hidden = open;
+    $('show-assets').setAttribute('aria-pressed',open);
+    $('show-picks').setAttribute('aria-pressed',!open);
+    sidebar.scrollTop = 0;
+  }
+  $('show-picks').onclick = () => showAssets(false);
+  $('show-assets').onclick = $('more-assets').onclick = () => showAssets(true);
+  function collapseLibrary() {
+    if (sidebar.classList.contains('expanded')) $('toggle-assets').click();
+  }
+
+  // The server already returns the cut list in export order. Never reconstruct
+  // it from the encoded MP4 or re-sort clips from different recordings.
+  function loadCut(job) {
+    refresh();
+    if (job && job.status !== 'completed') {
+      showAssets(true);
+      if (!clips.length && sourceOf()) inspect('mark');
+      return;
+    }
+    showAssets(!clips.length);
+    if (!clips.length) {
+      if (sourceOf()) inspect('mark');
+      return;
+    }
+    collapseLibrary();
+    $('zoom').value = 1;
+    scale();
+    scroll.scrollLeft = 0;
+    choose(0);
+    if (job) {
+      const summary = 'AI 初剪完成 · '+clips.length+' 段已按成片顺序加入导轨，可直接调整';
+      $('job').textContent = summary;
+      batchProgress(summary+(job.over_target ? ' · 保留完整回合后超过目标时长' : ''));
+      updateMessages();
+    }
+  }
+  document.addEventListener('editor:loaded', event => loadCut(event.detail));
+
+  function addSources(ids, at = clips.length) {
+    if (busy || !project || !ids.length) return;
+    if (clips.length + ids.length > 100) return notice('导轨最多支持 100 个片段',true);
+    const additions = ids.map(id => {
+      const source = sourceOf({source_id:id});
+      return {
+        id:crypto.randomUUID(),source_id:id ?? undefined,start:0,end:source.duration,
+        title:source.name.slice(0,200),notes:'手动添加原片'
+      };
+    });
+    clips.splice(at,0,...additions);
+    additions.forEach(c => manual.add(c.id));
+    dirty = true;
+    render();
+    refresh();
+    collapseLibrary();
+    showAssets(false);
+    choose(at);
+    notice('已添加 '+additions.length+' 段，拖动两端可裁剪');
+  }
+  $('insert-file').onclick = () => $('insert-files').click();
+  $('insert-files').onchange = event => {
+    const files = Array.from(event.target.files);
+    event.target.value = '';
+    importBatch(files,true,addSources);
+  };
+
+  let draggedSource;
+  function insertionIndex(x) {
+    const t = seconds(x);
+    const at = ranges.findIndex(([a,b]) => t < (a+b)/2);
+    return at < 0 ? clips.length : at;
+  }
+  const shots = $('shots');
+  shots.ondragover = e => {
+    if (draggedSource === undefined || busy) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    const at = insertionIndex(e.clientX);
+    shots.style.setProperty('--insert',pct(ranges[at]?.[0] ?? total));
+    shots.classList.add('inserting');
+  };
+  shots.ondragleave = e => { if (!shots.contains(e.relatedTarget)) shots.classList.remove('inserting'); };
+  shots.ondrop = e => {
+    if (draggedSource === undefined) return;
+    e.preventDefault();
+    shots.classList.remove('inserting');
+    addSources([draggedSource],insertionIndex(e.clientX));
+    draggedSource = undefined;
+  };
+
+  // Keep a stable ramp during a numeric edit, including intermediate blank values.
+  const originalRamps = new WeakMap();
+  $('clips').addEventListener('input', e => {
+    const field = e.target, key = field.dataset.key;
+    if (!['start','end'].includes(key)) return;
+    const c = clips[field.closest('.clip').dataset.index];
+    if (!c.speed_plan?.length) return;
+    const start = key === 'start' ? field.valueAsNumber : c.start;
+    const end = key === 'end' ? field.valueAsNumber : c.end;
+    if (!validRange(start,end,c)) return;
+    if (!originalRamps.has(c)) originalRamps.set(c,c.speed_plan);
+    c.speed_plan = resizeRamp(originalRamps.get(c),start,end);
+  },true);
+
   function origin(c) {
-    return evidence(c) || (manual.has(c.id) ? '本次手动标记' : '');
+    if (c.catch_highlight) return evidence(c);
+    if (manual.has(c.id) || c.notes === '手动添加原片') return '手动添加';
+    const basis = evidence(c);
+    return basis && !basis.startsWith('片尾') ? 'AI 初剪 · '+basis : basis;
   }
 
   function highlight() {
@@ -59,15 +173,12 @@
         if (button.textContent !== label) button.textContent = label;
       }
       if (clips[j+1]?.speed_plan?.length) el.querySelector('[data-action=merge]').disabled = true;
-      if (clips[j]?.speed_plan?.length) {
-        for (const field of el.querySelectorAll('[data-key=start],[data-key=end]')) field.disabled = true;
-      }
     });
     for (const b of all('[data-shot]')) b.setAttribute('aria-pressed', Number(b.dataset.shot) === i);
     $('shot-title').textContent = c ? '片段属性' : '尚未选中片段';
-    $('reason').textContent = c ? [origin(c), c.speed_plan?.length ? '分段变速中，恢复整段速度后可裁剪。' : ''].filter(Boolean).join(' · ')
-      : '导入视频后可在这里调整片段，也可切到「标记」手动添加。';
-    if (!c) $('clips').replaceChildren();
+    $('reason').textContent = c ? [origin(c), c.speed_plan?.length ? '裁剪后保留选区内的变速。' : ''].filter(Boolean).join(' · ')
+      : '导入视频后可在这里调整片段，也可切到「补选」手动添加。';
+    if (!c && $('clips').childElementCount) $('clips').replaceChildren();
   }
 
   function sourceAt(c) {
@@ -83,6 +194,7 @@
 
   function choose(i, join = false) {
     if (!clips[i] || busy) return;
+    collapseLibrary();
     selected = clips[i].id;
     inspect('shot');
     highlight();
@@ -133,6 +245,7 @@
       selected = clips.at(-1).id;
       manual.add(selected);
       refresh();
+      showAssets(false);
       choose(clips.length-1);
       scroll.scrollLeft = scroll.scrollWidth;
     });
@@ -145,29 +258,71 @@
     const shot = clips.findIndex(c => !project.sources || c.source_id === project.sources[i]?.source_id);
     const frame = document.querySelector('.shot[data-shot="'+shot+'"] img');
     const button = document.querySelector('[data-asset="'+i+'"]');
-    if (frame && button && !button.querySelector('img')) button.prepend(frame.cloneNode());
+    if (frame && button && !button.querySelector('img')) {
+      const thumb = frame.cloneNode();
+      thumb.draggable = false;
+      button.prepend(thumb);
+    }
   }
 
   function library() {
     const sources = project?.sources ?? (project ? [project] : []);
-    const key = JSON.stringify([project?.id,activeSource,busy,sources.map(s=>[s.source_id,s.status]),clips.map(c=>[c.id,c.title,c.source_id,origin(c)])]);
+    const key = JSON.stringify([project?.id,activeSource,busy,sources.map(s=>[s.source_id,s.status]),clips.map(c=>[c.id,c.title,c.source_id,c.start,c.end,origin(c)])]);
     if (lastLibrary === key) return;
     lastLibrary = key;
     $('asset-list').innerHTML = sources.map((s,i) => {
-      const label = {failed:'分析失败',pending:'待分析',ready:'已分析'}[s.status] || '原片';
+      const label = {failed:'分析失败',pending:'未分析',ready:'已分析'}[s.status] || '原片';
       const count = clips.filter(c => !project.sources || c.source_id === s.source_id).length;
-      return `<button data-asset="${i}" aria-pressed="${s===sourceOf()}" ${busy?'disabled':''}>
-        <span title="${escapeHtml(s.name)}">${number(i)}　${escapeHtml(s.name)}</span><small>${label} · ${time(s.duration)} · ${count} 段</small></button>`;
+      return `<div class="asset-row">
+        <button data-asset="${i}" draggable="${!busy}" aria-pressed="${s===sourceOf()}" ${busy?'disabled':''}>
+          <span title="${escapeHtml(s.name)}">${number(i)}　${escapeHtml(s.name)}</span>
+          <small>${label} · ${time(s.duration)} · ${count} 段</small>
+        </button>
+        <button data-insert="${i}" aria-label="原片 ${i+1} 整段加入导轨" title="整段加入导轨" ${busy?'disabled':''}>＋</button>
+      </div>`;
     }).join('');
-    sources.forEach((_,i) => assetThumb(i));
-    for (const b of all('[data-asset]')) b.onclick = () => {
-      preview('source');
-      if (project.sources) switchSource(sources[b.dataset.asset].source_id);
-      library();
-    };
-    $('selection-info').textContent = clips.length ? '入选 '+clips.length+' 段' : '';
-    $('picks').innerHTML = clips.map((c,i) => `<button data-shot="${i}" ${busy?'disabled':''}>
-      <b>${number(i)}</b><span>${escapeHtml(c.title || '未命名片段')}<small>${escapeHtml(origin(c) || '查看原片范围')}</small></span></button>`).join('');
+    sources.forEach((s,i) => {
+      assetThumb(i);
+      const button = document.querySelector('[data-asset="'+i+'"]');
+      button.onclick = () => {
+        if (project.sources) switchSource(s.source_id);
+        inspect('mark');
+        collapseLibrary();
+        library();
+      };
+      button.ondragstart = e => {
+        draggedSource = s.source_id ?? null;
+        e.dataTransfer.effectAllowed = 'copy';
+        e.dataTransfer.setData('text/plain',s.name);
+      };
+      button.ondragend = () => {
+        draggedSource = undefined;
+        shots.classList.remove('inserting');
+      };
+      document.querySelector('[data-insert="'+i+'"]').onclick = () => addSources([s.source_id]);
+    });
+    $('selection-info').textContent = clips.length;
+    $('pick-description').textContent = clips.length
+      ? '按成片顺序排列 · 下方时间为原片起止位置'
+      : '暂无入选片段，可从全部原片中手动补选。';
+    $('picks').innerHTML = clips.map((c,i) => {
+      const name = sourceOf(c)?.name ?? '';
+      return `<button data-shot="${i}" title="${escapeHtml(name)} · ${rangeLabel(c)}" ${busy?'disabled':''}>
+        <b>${number(i)}</b><span>${escapeHtml(c.title || '未命名片段')}
+        <small>原片 ${sourceNumber(c)} · ${rangeLabel(c)}</small>
+        <small>${escapeHtml(origin(c))}</small></span></button>`;
+    }).join('');
+    clips.forEach((_,i)=>pickThumb(i));
+  }
+
+  function pickThumb(i) {
+    const frame = document.querySelector('.shot[data-shot="'+i+'"] img');
+    const button = document.querySelector('#picks [data-shot="'+i+'"]');
+    if (button && frame) {
+      const thumb = button.querySelector('img');
+      if (thumb) thumb.src = frame.src;
+      else button.querySelector('b').append(frame.cloneNode());
+    }
   }
 
   function clock() {
@@ -188,7 +343,7 @@
   });
 
   function scale() {
-    const width = Math.max(scroll.clientWidth, Math.min(24000,total*12)) * Number($('zoom').value);
+    const width = Math.max(scroll.clientWidth, Math.min(total*12,ranges.length*104)) * Number($('zoom').value);
     rail.style.width = width+'px';
     const span = total || 30;
     const step = [0.1,0.2,0.5,1,2,5,10,15,30,60,120,300,600,1200,3600].find(t=>t*width/span>=76) || span;
@@ -236,14 +391,14 @@
     $('shots').innerHTML = ranges.map(([start,end],i) => {
       const c = clips[i], label = c.title || '未命名片段';
       const speed = c.catch_highlight ? '推进慢放' : c.speed_plan?.length ? '分段变速' : (c.speed||1)+'×';
-      const source = project.sources ? '原片 '+number(project.sources.indexOf(sourceOf(c))) : '原片';
-      const info = `${source} · ${(end-start).toFixed(1)}s · ${speed}`;
-      const grip = side => c.catch_highlight || c.speed_plan?.length ? '' : `<i data-edge="${side}"></i>`;
+      const source = '原片 '+sourceNumber(c);
+      const info = `${source} · ${rangeLabel(c)} · ${(end-start).toFixed(1)}s · ${speed}`;
+      const grip = side => c.catch_highlight ? '' : `<i data-edge="${side}"></i>`;
       const join = rows[i] ? `<button class="join" data-effect="${rows[i].effective}" data-join="${i}" style="left:${pct(end)}" title="转场 · ${effectLabels[rows[i].effective]}" aria-label="设置片段 ${i+1} 的转场"><svg viewBox="0 0 24 24"><path d="M3 5L21 19V5L3 19Z"/></svg></button>` : '';
       return `<button class="shot" data-shot="${i}" style="left:${pct(start)};width:${pct(end-start)}" title="${escapeHtml(label)} · ${info}">
-        <span class="frames"></span><span class="caption"><b>${number(i)}</b> ${escapeHtml(label)}　${info}</span>
+        <span class="frames"></span><span class="caption"><b>${number(i)}</b> ${info}　${escapeHtml(label)}</span>
         ${grip('start')}${grip('end')}</button>${join}`;
-    }).join('') || (clips.length ? '请检查片段的起止时间和速度' : '导入视频后，选中的回合会按成片顺序排列在这里');
+    }).join('') || (clips.length ? '请检查片段的起止时间和速度' : project ? '暂无入选片段 · 可拖入原片或点击「添加视频」' : '导入视频后，AI 初剪片段将按成片顺序排在这里');
     filmstrip();
   }
 
@@ -260,7 +415,7 @@
         sampler.onloadedmetadata = sampler.onseeked = sampler.onerror = null;
         resolve(image);
       };
-      const timer = setTimeout(()=>done(null),4000);
+      const timer = setTimeout(()=>done(null),12000);
       sampler.onerror = () => done(null);
       sampler.onseeked = () => {
         const canvas = document.createElement('canvas');
@@ -295,7 +450,8 @@
           const at = transport.locate(plan, start + (end-start)*(i+0.5)/count).source;
           const key = url+'@'+at.toFixed(2);
           if (!cache.has(key)) {
-            cache.set(key,await capture(url,at));
+            const frame = await capture(url,at);
+            if (frame) cache.set(key,frame);
             if (cache.size > 240) cache.delete(cache.keys().next().value);
           }
           if (cache.get(key)) {
@@ -303,7 +459,10 @@
             image.alt = '';
             image.src = cache.get(key);
             slot.append(image);
-            if (!i) assetThumb(project.sources ? project.sources.indexOf(sourceOf(c)) : 0);
+            if (slot.childElementCount === 1 && slot.isConnected) {
+              pickThumb(slot.parentNode.dataset.shot);
+              assetThumb(project.sources ? project.sources.indexOf(sourceOf(c)) : 0);
+            }
           }
         }
         slot.dataset.ready = 'true';
@@ -341,7 +500,14 @@
     g.drag = true;
     if (g.edge) {
       g.value = trim(g.clip,g.edge,dx*total/rail.offsetWidth,sourceOf(g.clip).duration);
-      const delta = (g.value-g.clip[g.edge])/(g.clip.speed||1);
+      const candidate = {...g.clip,[g.edge]:g.value};
+      if (g.clip.speed_plan?.length) {
+        const base = originalRamps.get(g.clip) || g.clip.speed_plan;
+        g.ramp = resizeRamp(base,candidate.start,candidate.end);
+        candidate.speed_plan = g.ramp;
+      }
+      const change = editedClipDuration(candidate)-editedClipDuration(g.clip);
+      const delta = g.edge === 'start' ? -change : change;
       const [start,end] = ranges[g.i];
       if (g.edge==='start') g.shot.style.left = pct(start+delta);
       g.shot.style.width = pct(Math.max(0,end-start+(g.edge==='start'?-delta:delta)));
@@ -364,7 +530,13 @@
     const changed = g.edge ? g.value !== null && g.value !== g.clip[g.edge] : g.i !== g.to;
     if (changed && e.type==='pointerup' && !busy && project===g.project && clips[g.i]===g.clip) {
       selected = g.clip.id;
-      if (g.edge && g.value!==null) g.clip[g.edge] = g.value;
+      if (g.edge && g.value!==null) {
+        if (g.ramp) {
+          if (!originalRamps.has(g.clip)) originalRamps.set(g.clip,g.clip.speed_plan);
+          g.clip.speed_plan = g.ramp;
+        }
+        g.clip[g.edge] = g.value;
+      }
       else if (g.i!==g.to) clips = moveClip(clips,g.i,g.to);
       dirty = true;
       render();
@@ -393,6 +565,7 @@
       currentProject = project?.id;
       selected = null;
       manual.clear();
+      showAssets(!clips.length);
       preview('source');
       inspect('shot');
       scroll.scrollLeft = 0;
@@ -410,11 +583,20 @@
     sequence();
     highlight();
     $('play-sequence').disabled = !total || busy;
+    $('insert-file').disabled = !project || busy || clips.length >= 100;
   }
-  // status() updates the save control on every edit, including async project loads.
-  new MutationObserver(refresh).observe($('save'),{attributes:true,attributeFilter:['disabled']});
+  // The save button can stay enabled over many edits. Listen for the actual
+  // state update, including reorder, delete, numeric edits and transitions.
+  document.addEventListener('editor:change', refresh);
+  $('clips').addEventListener('change', event => {
+    const i = index();
+    if (view === 'mix' && ranges[i] && event.target.matches('[data-key=start],[data-key=end],[data-key=speed]')) {
+      transport.seek(event.target.dataset.key === 'end' ? Math.max(ranges[i][0],ranges[i][1]-0.1) : ranges[i][0]);
+    }
+  });
   new MutationObserver(refresh).observe($('layout-loader'),{attributes:true,attributeFilter:['hidden']});
   new MutationObserver(refresh).observe($('batch-progress'),{childList:true});
   new MutationObserver(refresh).observe($('result'),{attributes:true,attributeFilter:['hidden','src']});
-  refresh();
+  if (project && !busy) loadCut();
+  else refresh();
 })();
