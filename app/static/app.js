@@ -17,7 +17,40 @@ async function api(url, options = {}) {
   }
   return response.json();
 }
+const layoutLoader = $('layout-loader');
+const layoutAnimation = $('layout-animation');
+const layoutPoster = layoutLoader.querySelector('img');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+function syncLayoutMotion() {
+  if (layoutLoader.hidden || reducedMotion.matches || layoutAnimation.error) {
+    layoutAnimation.hidden = true;
+    layoutAnimation.pause();
+    if (layoutAnimation.readyState) layoutAnimation.currentTime = 0;
+    return;
+  }
+  if (!layoutAnimation.src) layoutAnimation.src = layoutAnimation.dataset.src;
+  layoutAnimation.play().catch(() => {});
+}
+layoutAnimation.addEventListener('playing', () => {
+  layoutAnimation.hidden = layoutLoader.hidden || reducedMotion.matches;
+});
+layoutAnimation.addEventListener('error', syncLayoutMotion);
+reducedMotion.addEventListener('change', syncLayoutMotion);
+
+function setLayoutLoading(active, stage = '正在导入视频…', reveal = false) {
+  if (active) $('layout-stage').textContent = stage;
+  if (layoutLoader.hidden === !active) return;
+  layoutLoader.hidden = !active;
+  if (active && reveal) {
+    layoutLoader.scrollIntoView({block: 'center', behavior: 'instant'});
+  }
+  if (active && !layoutPoster.src) layoutPoster.src = layoutPoster.dataset.src;
+  syncLayoutMotion();
+}
+
 function status() {
+  if (!busy) setLayoutLoading(false);
   $('save-state').textContent = !project ? '尚未选择素材' : dirty ? '有未保存修改' : '剪辑设置已保存至本机';
   $('save').disabled = !project || busy;
   $('export').disabled = !clips.length || busy;
@@ -155,8 +188,10 @@ async function save() {
   dirty = false; status();
 }
 async function monitor(id) {
+  if (busy && layoutLoader.hidden) setLayoutLoading(true, "正在准备集锦…");
   try {
     const job = await api(`/api/jobs/${id}`);
+    if (!['queued', 'running'].includes(job.status)) setLayoutLoading(false);
     $('job').textContent = {queued:'等待处理…',running: job.stage==='analyzing'?'正在分析比赛画面并选择回合…':job.stage==='mixing'?'正在混合背景音乐与现场声…':'正在生成高清集锦…',completed:'集锦已生成，可以播放或下载。',failed:job.error,no_candidates:job.error}[job.status];
     if (project.sources) {
       const message = job.status === 'analyzed' ? '追加分析完成，原有选段已保留。' :
@@ -164,6 +199,9 @@ async function monitor(id) {
           `正在分析 ${job.current} / ${job.total} · ${job.filename}` : $('job').textContent;
       $('job').textContent = message;
       batchProgress(message + (job.over_target ? ' 为保留完整片段，预计时长超过目标。' : ''));
+    }
+    if (!layoutLoader.hidden) {
+      $('layout-stage').textContent = $('job').textContent.split(' · ')[0];
     }
     if (job.status === 'completed') addDownload(job);
     if (['completed', 'failed','no_candidates','analyzed'].includes(job.status)) {
@@ -185,6 +223,7 @@ $('file').addEventListener('change', async event => {
   if (dirty && !confirm('当前片段有未保存修改，仍要导入其他素材吗？')) { event.target.value = ''; return; }
   if (file.size > 2 * 1024 ** 3) { notice('单个视频不能超过 2 GiB', true); return; }
   busy = true; status(); notice('正在导入并读取视频，请稍候…');
+  setLayoutLoading(true, '正在导入视频…', true);
   const form = new FormData(); form.append('file', file);
   try { const p = await api('/api/projects?auto=true', {method:'POST', body:form}); await refreshProjects(p.id); await openProject(p.id); notice('视频已导入，集锦将自动生成'); }
   catch (error) { busy = false; notice(error.message, true); }
@@ -258,6 +297,7 @@ $('save').onclick = async () => {
 };
 $('export').onclick = async () => {
   busy = true; status();
+  setLayoutLoading(true, "正在生成集锦…");
   try { await save(); const job = await api(`/api/projects/${project.id}/exports`, {method:'POST'}); await monitor(job.id); }
   catch (e) { busy = false; status(); notice(e.message, true); }
 };

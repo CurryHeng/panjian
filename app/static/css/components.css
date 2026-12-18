@@ -1,6 +1,9 @@
 /* 预览区、片段标记、片段列表、导出区 */
 .screen{background:#000;position:relative;aspect-ratio:16/9;overflow:hidden;border:1px solid var(--line)}
 .screen video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#layout-loader{position:absolute;inset:0;z-index:2;background:var(--bg)}
+#layout-loader img{display:block;width:100%;height:100%;object-fit:contain}
+#layout-stage{position:absolute;bottom:2%;left:0;width:100%;text-align:center;color:var(--text);font-size:clamp(12px,1vw,16px);font-weight:600}
 #mix-crop{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:var(--bg);pointer-events:none}
 #video.catch-focus-active{cursor:crosshair}
 .catch-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:10px}
