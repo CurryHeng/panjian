@@ -1,41 +1,45 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>剪辑工作台 · 盘见</title><link rel="stylesheet" href="/static/style.css"></head>
-<body>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>剪辑工作台 · 盘见</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/css/editor.css"></head>
+<body class="editor">
 <header class="topbar">
-  <a class="brand" href="/"><b>盘见</b><small>PANJIAN STUDIO</small></a>
-  <nav class="nav-list">
-    <span class="nav active">剪辑工作台</span>
-    <span class="nav muted">AI 回合推荐<small>本机运行</small></span>
-    <span class="nav muted">讲解创作<small>规划中</small></span>
-  </nav>
-  <div class="top-meta"><span class="dot"></span>本地素材 · 本机处理<a href="/docs" target="_blank" rel="noopener">API ↗</a></div>
-  <a class="home-link" href="/">返回首页</a>
+  <a class="brand" href="/" title="返回首页" aria-label="盘见 · 返回首页"><b>盘见</b><small>PANJIAN</small></a>
+  <div class="project-picker"><label for="projects">当前项目</label><select id="projects"><option value="">还没有素材，请先导入视频</option></select></div>
+  <div id="save-state">尚未选择素材</div>
+  <button id="save" class="button secondary" disabled>保存</button>
+  <button id="export" class="button primary" disabled>导出集锦</button>
 </header>
 <main>
-  <section class="import-bar">
-    <div class="import-text"><strong>上传比赛视频（可多选）<br>自动生成精彩集锦</strong><p>MP4 / MOV / MKV / WebM / AVI / M4V · 单文件最大 2 GiB</p></div>
+<div class="workspace">
+  <aside class="library">
+    <button id="toggle-assets" class="button secondary" aria-expanded="false">展开</button>
+    <h2>素材库 <small>本机处理</small></h2>
+    <label class="button secondary" id="upload-label" tabindex="0" role="button">＋ 导入比赛视频<input id="file" multiple type="file" accept="video/*,.mkv,.m4v" hidden></label>
+    <p class="hint">可多选 · 每条不超过 2 GiB · 保留原片</p>
     <label class="duration-field">多视频目标时长 <input id="target-seconds" type="number" min="1" step="1" value="60"> 秒</label>
-    <label class="button primary" id="upload-label">新建集锦（可多选） →<input id="file" multiple type="file" accept="video/*,.mkv,.m4v" hidden></label>
-  </section>
-<div class="project-picker"><label for="projects">当前项目</label><select id="projects"><option value="">还没有素材，请先导入视频</option></select><span id="metadata"></span></div>
-<section id="source-tools" aria-label="项目素材" hidden>
+    <div id="batch-progress" role="status"></div>
+    <div id="asset-list"></div>
+    <div id="metadata"></div>
+    <section id="source-tools" aria-label="项目素材" hidden>
   <label for="sources">原片</label><select id="sources"></select>
   <button id="append" class="button secondary">追加并合剪</button>
   <input id="append-files" type="file" multiple accept="video/*,.mkv,.m4v" hidden>
   <button id="remove-source" class="button secondary">移除原片</button>
   <button id="regenerate" class="button secondary">重新筛选并生成</button>
 </section>
-<div id="batch-progress" role="status"></div>
-<div class="workspace">
-<section class="viewer">
-  <section id="combined-output" hidden>
-    <div class="section-heading"><h2>完整集锦</h2><span id="combined-info"></span></div>
-    <div id="combined-player"></div>
-    <a class="text-button" id="combined-download" download>下载完整集锦</a>
-  </section>
-  <div class="section-heading"><h2>素材预览</h2><span id="source-name">等待导入</span></div>
-  <div class="screen"><video id="video" controls preload="metadata" playsinline></video><div id="empty"><div class="disc">00</div><h3>故事从场上开始</h3><p>导入视频后，在播放器中定位精彩回合。</p></div>
+    <div class="recommend"><h2>回合列表 <small id="selection-info"></small></h2>
+      <p class="hint">AI 根据人物和画面运动推荐回合，请核对原片。</p>
+      <div id="picks"></div>
+    </div>
+  </aside>
+  <section class="viewer">
+    <div class="tabs views">
+      <button data-view="source">原片</button>
+      <button data-view="mix">混剪预览</button>
+      <button data-view="output" disabled>已导出成片</button>
+      <span id="source-name">等待导入</span>
+    </div>
+    <div id="source-view"><div class="screen"><video id="video" controls preload="metadata" playsinline></video><div id="empty"><div class="disc">00</div><h3>从一场比赛开始</h3><p>导入原片，自动筛选候选回合</p></div>
     <div id="layout-loader" hidden aria-hidden="true">
       <img alt="" data-src="/static/media/loader-cartoon.jpg">
       <video id="layout-animation" muted loop playsinline preload="none" data-src="/static/media/loader-cartoon.mp4" hidden></video>
@@ -43,8 +47,41 @@
     </div>
   </div>
   <div class="viewer-foot"><span>原始素材保持不变</span><span id="playhead">00:00.0</span></div>
-  <div class="timeline-wrap"><div class="tl-label"><span>TIMELINE</span><span>点击轨道跳转 · 荧光色块为已选回合</span></div><div class="timeline" id="timeline"><div class="tl-track" id="tl-track"></div><div class="tl-head" id="tl-head"></div></div></div>
-  <section class="clip-builder">
+  <div class="timeline-wrap"><div class="tl-label"><span>原片时间</span><span>点击定位 · 亮色为入选范围</span></div><div class="timeline" id="timeline"><div class="tl-track" id="tl-track"></div><div class="tl-head" id="tl-head"></div></div></div>
+</div>
+    <div id="mix-view" hidden><section class="mix-preview-panel" aria-labelledby="mix-preview-heading"><h2 id="mix-preview-heading" hidden>混剪预览</h2>
+
+    <div class="screen"><video id="mix-video" preload="metadata" playsinline aria-label="按选段顺序预览变速与配乐"></video><canvas id="mix-crop" hidden aria-hidden="true"></canvas></div>
+    <audio id="mix-audio" preload="metadata" hidden></audio>
+    <div class="mix-controls"><div class="clip-actions"><button id="mix-play" type="button" disabled>播放混剪</button><button id="mix-stop" type="button" disabled>回到开头</button></div>
+    <label class="hint" for="mix-position"><output id="mix-clock" aria-live="off">00:00.0 / 00:00.0</output></label>
+    <input id="mix-position" type="range" min="0" max="0" step="0.01" value="0" disabled aria-label="混剪预览成片位置"></div>
+    <p id="mix-state" class="hint" role="status">添加片段后，按当前顺序预览画面、配乐与现场声。</p>
+    <p class="hint">转场处预览直接跳段，完整画面与原声淡化效果见导出成片。</p>
+  </section></div>
+    <div id="output-view" hidden><section id="combined-output" hidden>
+    <div class="section-heading"><h2>完整集锦</h2><span id="combined-info"></span></div>
+    <div id="combined-player"></div>
+    <a class="text-button" id="combined-download" download>下载完整集锦</a>
+  </section><div id="result-home"></div><video id="result" aria-label="自动生成的集锦" controls playsinline hidden style="position:static;width:100%;height:auto;max-height:400px"></video>
+
+      <p class="hint">上次导出版本 · 调整剪辑后请重新导出。</p>
+    </div>
+    <div id="job" aria-live="polite"></div>
+  </section>
+  <aside class="inspector">
+    <div class="tabs tools">
+      <button data-tool="shot">片段</button><button data-tool="mark">标记</button>
+      <button data-tool="music">配乐</button><button data-tool="download">下载</button>
+    </div>
+    <div class="tool-body">
+      <section id="shot-tool">
+        <h2 id="shot-title">片段属性</h2>
+        <p id="reason" class="hint"></p>
+        <div id="clips"></div>
+        <p class="hint">标题与备注仅用于整理，不会写入成片。</p>
+      </section>
+      <div id="mark-tool" hidden><section class="clip-builder">
     <div class="section-heading"><h2>标记一个精彩回合</h2><span>按秒输入，支持小数</span></div>
     <div class="range-fields">
       <label>开始时间<input id="start" type="number" step="0.1" min="0" value="0"><button id="mark-start" class="text-button">使用当前播放时间</button></label>
@@ -68,22 +105,8 @@
     </div>
     <p id="catch-status" class="hint" role="status">定位触盘帧，在素材画面点选球员和飞盘之间的位置。</p>
   </section>
-  <section class="mix-preview-panel" aria-labelledby="mix-preview-heading">
-    <div class="section-heading"><h2 id="mix-preview-heading">混剪预览</h2><span>无需等待导出</span></div>
-    <div class="screen"><video id="mix-video" preload="metadata" playsinline aria-label="按选段顺序预览变速与配乐"></video><canvas id="mix-crop" hidden aria-hidden="true"></canvas></div>
-    <audio id="mix-audio" preload="metadata" hidden></audio>
-    <div class="clip-actions"><button id="mix-play" type="button" disabled>播放混剪</button><button id="mix-stop" type="button" disabled>回到开头</button></div>
-    <label class="hint" for="mix-position">成片位置 <output id="mix-clock" aria-live="off">00:00.0 / 00:00.0</output></label>
-    <input id="mix-position" type="range" min="0" max="0" step="0.01" value="0" disabled aria-label="混剪预览成片位置">
-    <p id="mix-state" class="hint" role="status">添加片段后，按当前顺序预览画面、配乐与现场声。</p>
-    <p class="hint">预览按转场后的时间轴播放画面与配乐。交叠处预览直接跳段，导出成片可查看转场画面及现场声交叉淡化。</p>
-  </section>
-</section>
-<section class="selection-panel">
-  <div class="section-heading"><h2>我的集锦 <span id="count">0</span></h2><span id="total">共 0 秒</span></div>
-  <p class="panel-intro">按下方顺序成片。标题与备注用于整理，当前版本不烧录进视频。</p>
-  <div id="clips"><div class="empty-list">还没有选中回合<br><small>在左侧标记起止时间，添加第一个片段。</small></div></div>
-  <section class="music-panel" aria-labelledby="music-heading">
+  </div>
+      <div id="music-tool" hidden><section class="music-panel" aria-labelledby="music-heading">
     <div class="section-heading"><h2 id="music-heading">音乐与现场声</h2><span>配乐混剪</span></div>
     <label for="music-select">背景音乐</label>
     <select id="music-select"><option value="">不添加背景音乐</option></select>
@@ -103,19 +126,46 @@
     </fieldset>
     <div class="clip-actions"><button id="beat-analyze" type="button">分析卡点建议</button><button id="beat-apply" type="button" disabled>应用建议</button><button id="beat-undo" type="button" disabled>撤销应用</button></div>
     <p id="beat-info" class="hint" aria-live="polite">分析音乐重音，建议以小幅变速对齐切点。保留动作范围，应用后请观看成片确认。</p>
-    <p class="hint">上方试听仅播放背景音乐；左侧「混剪预览」可同时查看变速画面、配乐与现场声。</p>
-  </section>
-  <div class="export-panel">
-    <div id="save-state">尚未选择素材</div>
-    <button id="save" class="button secondary" disabled>保存剪辑设置</button>
-    <button id="export" class="button primary" disabled>生成精彩集锦 ↗</button>
-    <div id="job" aria-live="polite"></div>
-    <div id="result-home"></div><video id="result" aria-label="自动生成的集锦" controls playsinline hidden style="position:static;width:100%;height:auto;max-height:400px"></video>
-    <div id="downloads"></div>
+    <p class="hint">上方试听仅播放背景音乐；「混剪预览」可同时查看变速画面、配乐与现场声。</p>
+  </section></div>
+      <div id="download-tool" hidden><h2>导出记录</h2>
+        <p id="download-hint" class="hint">导出集锦后可在这里下载。</p>
+        <div id="downloads"></div>
     <div id="download-options" hidden><label for="download-name">下载文件名</label><input id="download-name" type="text" value="panjian-highlight.mp4" maxlength="120" aria-describedby="download-help"><button id="choose-location" class="button secondary" type="button">选择保存位置</button><small id="download-help">支持的浏览器可以选择文件夹。否则使用浏览器默认下载位置。</small></div>
+
+      </div>
+      <p class="rights">导出前请确认出镜与配乐授权、分享范围。分享时请说明自动剪辑、变速等实际改编。</p>
+    </div>
+  </aside>
+</div>
+<section class="sequence" aria-label="成片时间轴">
+  <div class="transport">
+    <h2>时间轴 <span id="count">0</span></h2>
+    <span id="total">共 0 秒</span>
+    <button id="play-sequence" aria-label="播放混剪" disabled><svg viewBox="0 0 24 24"><path d="M6 3L21 12L6 21Z"/></svg></button>
+    <output id="cursor">00:00.0</output>
+    <span class="guide">拖动片段调序 · 拖动边缘裁剪 · 点击接缝设置转场</span>
+    <label class="zoom">缩放<input id="zoom" type="range" min="1" max="6" step=".25" value="1"></label>
+  </div>
+  <div class="lanes">
+    <div class="lane-labels">
+      <span>成片时间</span>
+      <span><svg viewBox="0 0 24 24"><path d="M2 5H16V19H2Z M16 10L22 6V18L16 14Z"/></svg>视频</span>
+      <span><svg viewBox="0 0 24 24"><path d="M8 17V5L20 3V15 M8 9L20 7"/><ellipse cx="5" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/></svg>配乐</span>
+    </div>
+    <div id="rail-scroll">
+      <div id="rail">
+        <div id="ruler" role="slider" aria-label="成片位置" aria-valuemin="0" tabindex="0"></div>
+        <div id="shots"></div>
+        <button id="soundtrack">选择背景音乐</button>
+        <div id="needle" aria-hidden="true"></div>
+      </div>
+    </div>
   </div>
 </section>
-</div>
 <div id="notice" role="status" aria-live="polite"></div>
-<footer>集锦基于人物和画面运动推荐，可在生成后调整选段。</footer>
-</main><script src="/static/transitions.js"></script><script src="/static/app.js"></script><script src="/static/batch.js"></script><script src="/static/catch-highlight.js"></script><script src="/static/mix-preview.js"></script></body></html>
+</main>
+<script src="/static/transitions.js"></script><script src="/static/app.js"></script><script src="/static/batch.js"></script><script src="/static/catch-highlight.js"></script><script src="/static/mix-preview.js"></script>
+<script src="/static/editor-model.js"></script>
+<script src="/static/editor.js"></script>
+</body></html>

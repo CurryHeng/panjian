@@ -67,6 +67,7 @@
   const editKey = () => JSON.stringify([project?.id,clips,manualSelections(),readMix()]);
   function clock() {
     slider.value = position;
+    slider.dispatchEvent(new CustomEvent('mixclock', {detail:{position, active}}));
     $('mix-clock').textContent = `${time(position)} / ${time(total())}`;
   }
   function playingMessage() {
@@ -179,6 +180,20 @@
     audio.loop = true; audio.playbackRate = 1;
     controls(); clock();
   }
+  // Both the filmstrip and the preview slider use this transport and its overlap rules.
+  window.mixTransport = {
+    locate,
+    plan: () => planClips(clips, transitionRows()),
+    pause: () => pause('预览已暂停。'),
+    seek(seconds) {
+      if (busy || !clips.length) return;
+      try {
+        prepare();
+        pause('已定位，点击播放混剪继续。');
+        move(seconds, false);
+      } catch (error) { fail(error); }
+    }
+  };
   $('mix-play').onclick = () => {
     if (active) { pause('预览已暂停。继续播放将从当前位置开始。'); return; }
     try {
