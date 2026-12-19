@@ -16,11 +16,12 @@ from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, UploadFile, Query
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ConfigDict
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from app import drafts
 from app.media import export_clips, probe, run_ffmpeg, probe_audio, mix_music, analyze_beats, output_timeline
 import imageio_ffmpeg
 from app.highlights import build_plan, NoHighlights
@@ -38,7 +39,7 @@ class SpeedInterval(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False, extra='forbid')
     start: float = Field(ge=0)
     end: float = Field(gt=0)
-    speed: float = Field(ge=0.5, le=2)
+    speed: float = Field(ge=0.3, le=2)
     source: Literal['detected', 'proxy', 'assumed']
     reason: str = Field(default='', max_length=200)
 
@@ -52,6 +53,10 @@ class CatchHighlight(BaseModel):
     zoom: float = Field(ge=1.25, le=5)
 
 
+class DraftFocus(CatchHighlight):
+    kind: Literal['sky', 'layout', 'focus']
+
+
 class Clip(BaseModel):
     source_id: str | None = Field(default=None, max_length=80)
     model_config = ConfigDict(allow_inf_nan=False)
@@ -61,8 +66,10 @@ class Clip(BaseModel):
     title: str = Field(default='', max_length=200)
     notes: str = Field(default='', max_length=4000)
     speed: float = Field(default=1, ge=0.5, le=2)
+    gain: float | None = Field(default=None, ge=0, le=1)
     speed_plan: list[SpeedInterval] | None = Field(default=None, max_length=64)
     catch_highlight: CatchHighlight | None = None
+    focus_highlight: DraftFocus | None = None
     source: Literal['detected', 'proxy', 'assumed'] | None = None
     turn_ids: list[str] | None = Field(default=None, max_length=200)
 
@@ -84,6 +91,7 @@ class TransitionChoice(BaseModel):
 
 
 class Selections(BaseModel):
+    base_revision: int | None = Field(default=None, ge=0)
     transitions: list[TransitionChoice] | None = Field(default=None, max_length=99)
     clips: list[Clip] = Field(max_length=100)
     mix: MusicMix | None = None
@@ -306,19 +314,29 @@ def create_app(data_dir=None):
             if task['project_id'] == pid and task['status'] in ('queued', 'running'):
                 raise HTTPException(409, '正在处理此项目，请稍后再操作')
 
+    @app.post('/api/projects/{pid}/candidates')
+    def candidates(pid: str, request: drafts.Search):
+        path = project_path(pid)
+        return drafts.search(read(path), path.parent, request)
+
+    @app.post('/api/projects/{pid}/drafts')
+    def draft(pid: str, request: drafts.DraftRequest):
+        return drafts.generate(read(project_path(pid)), request)
+
     @app.post('/api/batches')
     def new_batch(target: int = Query(60, ge=1)):
         from datetime import datetime, timezone
         pid = uuid.uuid4().hex
         path = project_path(pid)
         path.parent.mkdir()
-        project = dict(id=pid, name='多视频集锦', sources=[], clips=[], target=target,
+        project = dict(id=pid, revision=0, name='未命名项目', sources=[], clips=[], target=target,
                        duration=0, width=0, height=0, bytes=0, selection_mode='manual',
                        created_at=datetime.now(timezone.utc).isoformat())
         write(path, project)
         return project
 
     def update_batch(project):
+        project["revision"] = project.get("revision", 0) + 1
         sources = project['sources']
         first = sources[0] if sources else {}
         project.update(name=f"混剪 · {first.get('name', '等待上传')} · {len(sources)} 条",
@@ -400,6 +418,23 @@ def create_app(data_dir=None):
                         logger.warning('Could not remove cached file %s', name)
             return project
 
+    @app.get('/api/projects/{pid}/thumbnail')
+    def thumbnail(pid: str, source_id: str | None = None, at_ms: int = Query(0, ge=0)):
+        path = project_path(pid)
+        item = find_source(read(path), source_id)
+        at = min(at_ms / 1000, max(0, item['duration'] - 0.1))
+        cmd = [imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-v', 'error', '-ss', str(at),
+               '-i', str(path.parent / item['source_name']), '-an', '-frames:v', '1',
+               '-vf', 'scale=320:180:force_original_aspect_ratio=decrease',
+               '-f', 'image2pipe', '-vcodec', 'mjpeg', '-']
+        try:
+            frame = subprocess.run(cmd, capture_output=True, check=True, timeout=15).stdout
+        except (subprocess.SubprocessError, OSError) as exc:
+            raise HTTPException(422, '无法读取缩略图') from exc
+        if not frame:
+            raise HTTPException(422, '缩略图为空')
+        return Response(frame, media_type='image/jpeg', headers={'Cache-Control': 'private, max-age=3600'})
+
     @app.get('/api/projects/{pid}/source')
     def source_video(pid: str, source_id: str | None = None):
         path = project_path(pid)
@@ -436,6 +471,9 @@ def create_app(data_dir=None):
             project = read(path)
             if 'sources' in project:
                 ensure_idle(pid)
+            if selection.base_revision is not None:
+                drafts.check_revision(project, selection.base_revision)
+            project['revision'] = project.get('revision', 0) + 1
             clips = [c.model_dump(exclude_none=True, exclude={key for key in ('speed','speed_plan','catch_highlight','source','turn_ids') if key not in c.model_fields_set})
                      for c in selection.clips]
             if len({c['id'] for c in clips}) != len(clips):
@@ -495,7 +533,7 @@ def create_app(data_dir=None):
         if not plan['clips']:
             raise NoHighlights('没有符合条件的自动选段，请切换素材手动标记片段。')
         job['over_target'] = plan['estimated_duration'] > project['target'] + 1e-8
-        project.update(clips=plan['clips'], transitions=plan['transitions'], selection_mode='automatic')
+        project.update(revision=project.get('revision', 0)+1, clips=plan['clips'], transitions=plan['transitions'], selection_mode='automatic')
         write(location, project)
 
     def perform_export(job, project):
@@ -527,7 +565,7 @@ def create_app(data_dir=None):
                 with lock:
                     current = read(project_path(project['id']))
                     if not current['clips'] and current['selection_mode'] == 'manual':
-                        current.update(clips=clips, selection_mode='automatic', transitions=transitions,
+                        current.update(revision=current.get('revision', 0)+1, clips=clips, selection_mode='automatic', transitions=transitions,
                                        transition_motion=motion)
                         write(project_path(project['id']), current)
                 project = dict(project, clips=clips, transitions=transitions)
@@ -648,7 +686,7 @@ def create_app(data_dir=None):
 
     @app.get('/workspace')
     def workspace():
-        return FileResponse(BASE / 'static' / 'index.html')
+        return FileResponse(BASE / 'static' / 'index.html', headers={'Cache-Control': 'no-cache'})
 
     app.mount('/static', StaticFiles(directory=BASE / 'static', check_dir=False), name='static')
     return app

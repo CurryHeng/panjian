@@ -69,6 +69,7 @@ function status() {
     card.querySelector('[data-action=up]').disabled = busy || i === 0;
     card.querySelector('[data-action=down]').disabled = busy || i === clips.length-1;
   });
+  document.dispatchEvent(new Event('editor:change'));
 }
 function renderTimeline() {
   const d = sourceOf()?.duration || 0;
@@ -129,6 +130,7 @@ async function openProject(id) {
   busy = false;
   if (pending) { busy = true; monitor(pending.id); }
   else if (jobs.length && !jobs.some(j=>j.status==='completed')) $('job').textContent = jobs[jobs.length-1].error || '';
+  if (!pending) document.dispatchEvent(new CustomEvent('editor:loaded'));
   } catch (error) { busy = false; throw error; }
   finally { status(); }
 }
@@ -184,7 +186,7 @@ async function save() {
   validateMusicFields();
   if (clips.some(c => !Number.isFinite(c.speed ?? 1) || (c.speed ?? 1) < 0.5 || (c.speed ?? 1) > 2)) throw new Error('片段速度需在 0.5 到 2 倍之间');
   if (clips.some(c => !validRange(c.start, c.end, c))) throw new Error('请检查每个片段：0 ≤ 开始 < 结束 ≤ 视频时长');
-  project = await api(`/api/projects/${project.id}/clips`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({clips, mix:readMix(), transitions:manualSelections()})});
+  project = await api(`/api/projects/${project.id}/clips`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({base_revision:project.revision ?? 0, clips, mix:readMix(), transitions:manualSelections()})});
   dirty = false; status();
 }
 async function monitor(id) {
@@ -208,12 +210,19 @@ async function monitor(id) {
       if (job.automatic && (project.sources || job.status==='completed')) {
         project = await api(`/api/projects/${job.project_id}`); clips = project.clips; restoreTransitions(); render();
       }
-      busy = false; status(); return;
+      busy = false; status();
+      if (job.automatic) document.dispatchEvent(new CustomEvent('editor:loaded', {detail:job}));
+      return;
     }
     pollTimer = setTimeout(() => monitor(id), 1500);
   } catch (error) { busy = false; status(); notice(error.message, true); }
 }
 $('file').addEventListener('change', async event => {
+  if (window.importAssets) {
+    const files = Array.from(event.target.files);
+    event.target.value = '';
+    return window.importAssets(files);
+  }
   if (event.target.files.length > 1) {
     const files = Array.from(event.target.files);
     event.target.value = '';

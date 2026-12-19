@@ -17,6 +17,9 @@ def speed_sections(clip):
     if not all(math.isfinite(v) for v in (start,end,base)) or start<0 or end<=start or not 0.5<=base<=2:
         raise ValueError('片段起止或速度无效')
     plan=clip.get('speed_plan') or []
+    focus = clip.get('focus_highlight')
+    if focus and (clip.get('catch_highlight') or not start <= focus['impact'] < end):
+        raise ValueError('推进位置不在片段内或重复设置了推进')
     if clip.get('catch_highlight'):
         if plan:
             raise ValueError('接盘高光自带分段变速')
@@ -27,7 +30,7 @@ def speed_sections(clip):
     for item in plan:
         a,b,s=item['start'],item['end'],item['speed']
         if (not all(math.isfinite(v) for v in (a,b,s)) or abs(a-cursor)>1e-5 or b<=a
-                or b>end+1e-5 or not 0.5<=s<=2 or item.get('source') not in ('detected','proxy','assumed')):
+                or b>end+1e-5 or not 0.3<=s<=2 or item.get('source') not in ('detected','proxy','assumed')):
             raise ValueError('变速计划须连续覆盖片段、范围有效且含来源')
         sections.append(dict(start=a,end=b,speed=s*base,source=item['source'],reason=item.get('reason','')))
         cursor=b

@@ -14,7 +14,7 @@
       const sections = speedPlan?.length ? speedPlan.map(s => ({...s,speed:s.speed*speed})) : [{start:c.start,end:c.end,speed}];
       let sourceCursor = c.start;
       for (const section of sections) {
-        if (![section.start,section.end,section.speed].every(Number.isFinite) || Math.abs(section.start-sourceCursor)>0.00001 || section.end<=section.start || section.end>c.end+0.00001 || section.speed<(c.catch_highlight ? 0.15 : 0.25) || section.speed>4) throw new Error('分段变速计划无效，请重新生成或调整片段');
+        if (![section.start,section.end,section.speed].every(Number.isFinite) || Math.abs(section.start-sourceCursor)>0.00001 || section.end<=section.start || section.end>c.end+0.00001 || section.speed<0.15 || section.speed>4) throw new Error('分段变速计划无效，请重新生成或调整片段');
         section.outputStart = cursor;
         cursor += (section.end-section.start)/section.speed;
         section.outputEnd = cursor; sourceCursor=section.end;
@@ -46,9 +46,10 @@
   const canvas = $('mix-crop'), context = canvas.getContext('2d');
   let plan = [], mix = null, track = null, key = '', active = false, changing = false;
   let position = 0, index = 0, controller = null, frame = 0, lastSync = 0;
+  let audition = false;
   const total = () => plan.at(-1)?.outputEnd || 0;
   function drawCatch(clip) {
-    const highlight = clip?.catch_highlight;
+    const highlight = clip?.catch_highlight || clip?.focus_highlight;
     if (!highlight || video.readyState < 2) {
       canvas.hidden = true;
       return;
@@ -67,6 +68,7 @@
   const editKey = () => JSON.stringify([project?.id,clips,manualSelections(),readMix()]);
   function clock() {
     slider.value = position;
+    slider.dispatchEvent(new CustomEvent('mixclock', {detail:{position, active, audition}}));
     $('mix-clock').textContent = `${time(position)} / ${time(total())}`;
   }
   function playingMessage() {
@@ -78,7 +80,6 @@
     $('mix-play').disabled = !available;
     $('mix-stop').disabled = !available;
     slider.disabled = !available || !plan.length;
-    $('mix-play').textContent = active ? '暂停混剪' : '播放混剪';
   }
   function pause(message) {
     active = false; changing = false; controller?.abort(); controller = null;
@@ -86,7 +87,7 @@
     if (message) $('mix-state').textContent = message;
   }
   function reset(message) {
-    pause(message); position = 0; plan = []; key = ''; slider.max = 0; drawCatch(null); clock(); controls();
+    pause(message); audition=false; position = 0; plan = []; key = ''; slider.max = 0; drawCatch(null); clock(); controls();
   }
   function fail(error) {
     if (error.name === 'AbortError') return;
@@ -115,7 +116,7 @@
     await waitFor(media,'canplay',signal,() => media.readyState >= 3);
   }
   function gains() {
-    video.volume = mix.music_id ? mix.original_volume : 1;
+    video.volume = (plan[index]?.gain ?? 1) * (mix.music_id ? mix.original_volume : 1);
     audio.volume = mix.music_id ? musicGain(position,total(),mix) : 0;
   }
   async function move(seconds, play) {
@@ -170,7 +171,7 @@
   function prepare() {
     validateMusicFields();
     if (clips.some(c => !validRange(c.start,c.end,c))) throw new Error('请先修正片段范围');
-    plan = planClips(clips,transitionRows()); mix = readMix();
+    audition=false; plan = planClips(clips,transitionRows()); mix = readMix();
     track = mix.music_id ? musicTracks.find(t => t.id === mix.music_id) : null;
     const nextKey = editKey();
     if (key !== nextKey) position = 0;
@@ -179,10 +180,39 @@
     audio.loop = true; audio.playbackRate = 1;
     controls(); clock();
   }
+  // Both the filmstrip and the preview slider use this transport and its overlap rules.
+  window.mixTransport = {
+    locate,
+    plan: () => planClips(clips, transitionRows()),
+    pause: () => pause('预览已暂停。'),
+    get auditioning() { return audition; },
+    previewDraft(items, transitions) {
+      const proposed = planClips(items, transitions);
+      pause();
+      audition = true;
+      key = editKey();
+      plan = proposed;
+      mix = readMix();
+      track = mix.music_id ? musicTracks.find(t=>t.id===mix.music_id) : null;
+      if (track) { audio.src=track.url; audio.loop=true; }
+      slider.max = total();
+      position = 0;
+      $('mix-play').click();
+    },
+    seek(seconds) {
+      if (busy || !clips.length) return;
+      try {
+        prepare();
+        pause('已定位，点击播放混剪继续。');
+        move(seconds, false);
+      } catch (error) { fail(error); }
+    }
+  };
   $('mix-play').onclick = () => {
     if (active) { pause('预览已暂停。继续播放将从当前位置开始。'); return; }
     try {
-      prepare(); if (!plan.length) return;
+      if (!audition) prepare();
+      if (!plan.length) return;
       $('video').pause(); $('music-preview').pause(); $('result').pause(); previewEnd = null;
       if (position >= total()-0.01) position = 0;
       active = true; controls(); $('mix-state').textContent = '正在准备混剪预览…'; move(position,true);
@@ -221,8 +251,8 @@
   function refreshRampEditor() {
     document.querySelectorAll('.clip').forEach((card,i) => {
       const clip=clips[i]; if (!clip) return;
-      if (clips[i + 1]?.catch_highlight) card.querySelector('[data-action=merge]').disabled = true;
-      if (!clip.speed_plan?.length && !clip.catch_highlight) return;
+      if (clips[i + 1]?.catch_highlight || clips[i + 1]?.focus_highlight) card.querySelector('[data-action=merge]').disabled = true;
+      if (!clip.speed_plan?.length && !clip.catch_highlight && !clip.focus_highlight) return;
       if (clip.catch_highlight) {
         for (const key of ['start', 'end']) card.querySelector(`[data-key=${key}]`).disabled = true;
       }
@@ -232,11 +262,12 @@
       }
       if (!card.querySelector('.reset-speed-plan')) {
         const button=document.createElement('button');button.type='button';button.className='reset-speed-plan';
-        button.textContent = clip.catch_highlight ? '移除推进慢放' : '恢复整段速度';
+        button.textContent = clip.catch_highlight || clip.focus_highlight ? '移除推进慢放' : '恢复整段速度';
         button.disabled=busy;
         button.onclick=() => {
           delete clip.speed_plan;
           delete clip.catch_highlight;
+          delete clip.focus_highlight;
           dirty=true;
           reset('效果已移除，请重新预览。');
           render();
@@ -247,7 +278,7 @@
     });
   }
   new MutationObserver(refreshRampEditor).observe($('clips'),{childList:true,subtree:true});
-  new MutationObserver(refreshRampEditor).observe($('save'),{attributes:true,attributeFilter:['disabled']});
+  document.addEventListener('editor:change', refreshRampEditor);
   refreshRampEditor();
   controls();
 })();
