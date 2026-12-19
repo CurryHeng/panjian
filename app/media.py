@@ -103,7 +103,7 @@ def _catch_zoom_filter(highlight, section, size):
             f"y='clip(ih*{y:.9f}-ih/(2*zoom),0,ih-ih/zoom)':d=1:s={width}x{height}:fps=30,")
 
 
-def _encode_section(source, section, output, framing, *, scale, audio):
+def _encode_section(source, section, output, framing, *, scale, audio, gain=1):
     speed = section['speed']
     duration = section['end'] - section['start']
     length = duration / speed
@@ -115,7 +115,7 @@ def _encode_section(source, section, output, framing, *, scale, audio):
                     *silence, '-map', '0:v:0', '-map', track, *channels,
                     '-vf', f'{framing}setpts=(PTS-STARTPTS)/{speed},{scale},setsar=1,fps=30,'
                            f'tpad=stop_mode=clone:stop_duration={min(length, 1):.9f}',
-                    '-af', 'asetpts=PTS-STARTPTS,' + atempo_chain(speed) + ',apad',
+                    '-af', 'asetpts=PTS-STARTPTS,' + atempo_chain(speed) + f',volume={gain:.6f},apad',
                     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
                     '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '48000',
                     '-t', length, output])
@@ -163,7 +163,7 @@ def export_clips(source, clips, directory, transitions=None):
     edges = transition_boundaries(clips, transitions)
     with_transitions = any(overlap for _, overlap in edges)
     size = None
-    if not multi and any(clip.get('catch_highlight') for clip in clips):
+    if not multi and any(clip.get('catch_highlight') or clip.get('focus_highlight') for clip in clips):
         metadata = probe(source)
         size = metadata['width'], metadata['height']
     parts, durations = [], []
@@ -176,9 +176,9 @@ def export_clips(source, clips, directory, transitions=None):
         segment_paths, segment_durations = [], []
         for j, section in enumerate(sections):
             part = directory / f'part-{i:04d}-{j:02d}.mp4'
-            highlight = clip.get('catch_highlight')
+            highlight = clip.get('catch_highlight') or clip.get('focus_highlight')
             framing = _catch_zoom_filter(highlight, section, size) if highlight else ''
-            _encode_section(path, section, part, framing, scale=scale,
+            _encode_section(path, section, part, framing, scale=scale, gain=clip.get('gain', 1),
                             audio=audio[sid] if include_audio else None)
             segment_paths.append(part)
             segment_durations.append((section['end'] - section['start']) / section['speed'])

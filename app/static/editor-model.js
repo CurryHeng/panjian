@@ -52,6 +52,21 @@ const EditorModel = (() => {
     if (clip.notes?.includes('按拍摄习惯保留')) reasons.push('片尾规则保留');
     return reasons.join(' · ');
   }
-  return {spans,trim,resizeRamp,moveClip,evidence};
+  function replaceSource(clip, source) {
+    if (!source?.source_id || !Number.isFinite(source.duration) || source.duration<=0 ||
+        !(clip.end>clip.start)) throw new Error('请检查替换素材和片段时长');
+    return {id:clip.id,source_id:source.source_id,start:0,
+      end:Math.min(source.duration,clip.end-clip.start),title:source.name.slice(0,200),
+      notes:'',speed:clip.speed??1,gain:clip.gain??1};
+  }
+
+  function clearLostFocus(clip) {
+    const focus=clip.focus_highlight;
+    if (!focus || (focus.impact>=clip.start && focus.impact<clip.end)) return false;
+    delete clip.focus_highlight;
+    delete clip.speed_plan;
+    return true;
+  }
+  return {spans,trim,resizeRamp,moveClip,evidence,replaceSource,clearLostFocus};
 })();
 if (typeof module !== 'undefined') module.exports = EditorModel;

@@ -43,6 +43,19 @@ if (typeof module !== 'undefined' && module.exports) {
       mark.disabled = choose.disabled = !ready;
       add.disabled = !ready || !focus || impact.value === '';
     }
+    window.readCatchFocus = () => {
+      if (!focus || !zoom.checkValidity() || !Number.isFinite(impact.valueAsNumber)) return null;
+      return {...focus, impact_ms:Math.round(impact.valueAsNumber*1000),zoom:zoom.valueAsNumber};
+    };
+    window.clearCatchFocus = saved => {
+      picking(false);
+      refresh();
+      focus=saved ? {x:saved.x,y:saved.y} : null;
+      impact.value=saved ? saved.impact_ms/1000 : '';
+      if (saved) zoom.value=saved.zoom;
+      message.textContent=saved ? '可重新点选推进中心。' : '先定位触盘帧，再点选推进中心。';
+      refresh();
+    };
     mark.onclick = () => {
       impact.value = video.currentTime.toFixed(2);
       refresh();

@@ -186,7 +186,7 @@ async function save() {
   validateMusicFields();
   if (clips.some(c => !Number.isFinite(c.speed ?? 1) || (c.speed ?? 1) < 0.5 || (c.speed ?? 1) > 2)) throw new Error('片段速度需在 0.5 到 2 倍之间');
   if (clips.some(c => !validRange(c.start, c.end, c))) throw new Error('请检查每个片段：0 ≤ 开始 < 结束 ≤ 视频时长');
-  project = await api(`/api/projects/${project.id}/clips`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({clips, mix:readMix(), transitions:manualSelections()})});
+  project = await api(`/api/projects/${project.id}/clips`, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({base_revision:project.revision ?? 0, clips, mix:readMix(), transitions:manualSelections()})});
   dirty = false; status();
 }
 async function monitor(id) {
@@ -218,6 +218,11 @@ async function monitor(id) {
   } catch (error) { busy = false; status(); notice(error.message, true); }
 }
 $('file').addEventListener('change', async event => {
+  if (window.importAssets) {
+    const files = Array.from(event.target.files);
+    event.target.value = '';
+    return window.importAssets(files);
+  }
   if (event.target.files.length > 1) {
     const files = Array.from(event.target.files);
     event.target.value = '';

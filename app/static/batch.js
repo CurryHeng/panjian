@@ -19,7 +19,7 @@ function showSources() {
   const items = project?.sources;
   $('source-tools').hidden = !project;
   $('combined-output').hidden = !items || $('result').hidden;
-  for (const id of ['sources','remove-source','regenerate']) {
+  for (const id of ['sources','remove-source']) {
     $(id).hidden = !items?.length;
     $(id).disabled = busy;
   }
@@ -70,21 +70,14 @@ function playSource(clip, action, speed, tailEnd) {
 function batchProgress(message) {
   $('batch-progress').textContent = [message,...uploadErrors].filter(Boolean).join('\n');
 }
-function targetSeconds() {
-  const value = $('target-seconds').valueAsNumber;
-  if (!Number.isSafeInteger(value) || value < 1) throw new Error('目标时长请填写正整数秒');
-  return value;
-}
 async function importBatch(files, append = false, addToTrack = null) {
   if (busy || !files.length) return;
-  if (addToTrack && clips.length + files.length > 100) return notice('导轨最多支持 100 个片段，请减少添加数量',true);
-  if (append && !addToTrack && clips.length && !confirm('将所有原片一起筛选并生成一条新集锦，替换当前选段和转场。之前导出的成片仍可下载。继续吗？')) return;
-  if (!append && dirty && !confirm('当前有未保存的修改，仍要新建混剪项目吗？')) return;
+  if (addToTrack && clips.length + files.length > 100) return notice('导轨最多支持 100 个片段',true);
   busy = true; status();
   setLayoutLoading(true, '正在导入视频…', true);
   uploadErrors = [];
   try {
-    const target = addToTrack ? project.target : targetSeconds();
+    const target = project?.target || 60;
     if (append && dirty) await save();
     const batch = append ? project : await api('/api/batches?target='+target,{method:'POST'});
     const url = '/api/projects/'+batch.id;
@@ -100,12 +93,13 @@ async function importBatch(files, append = false, addToTrack = null) {
         added.push(updated.sources.at(-1).source_id);
       } catch (error) { uploadErrors.push(file.name+' · '+error.message); }
     }
-    if (added.length && !addToTrack) await api(url+'/analyze?target='+target,{method:'POST'});
+
     const errors = uploadErrors;
     await refreshProjects(batch.id);
     await openProject(batch.id);
     uploadErrors = errors;
     if (addToTrack && added.length) addToTrack(added);
+    if (added.length) document.dispatchEvent(new CustomEvent("assets:added",{detail:added}));
     batchProgress(added.length ? '已导入 '+added.length+' 条素材' : '没有成功导入的素材，请重新选择。');
   } catch (error) { busy = false; notice(error.message,true); }
   finally { status(); }
@@ -130,14 +124,4 @@ $('remove-source').onclick = async () => {
   } catch (error) { busy = false; notice(error.message,true); }
   finally { status(); }
 };
-$('regenerate').onclick = async () => {
-  if (clips.length && !confirm('重新筛选将替换当前选段和转场，继续吗？')) return;
-  busy = true; status();
-  setLayoutLoading(true, "正在重新筛选回合…");
-  try {
-    const target = targetSeconds();
-    if (dirty) await save();
-    const job = await api('/api/projects/'+project.id+'/analyze?target='+target,{method:'POST'});
-    await monitor(job.id);
-  } catch (error) { busy = false; status(); notice(error.message,true); }
-};
+window.importAssets = files => importBatch(files, Boolean(project));

@@ -49,3 +49,21 @@ test('adjusting an AI edge keeps timing metadata and continuous export coverage'
   assert.equal(ramp[0].start,2);
   assert.equal(planClips([{start:3,end:8,speed_plan:shorter}])[0].outputEnd,4);
 });
+test('replacement keeps edit identity, validates source length and drops source-bound effects', () => {
+  const {replaceSource}=require('../app/static/editor-model.js');
+  const old={id:'c1',start:1,end:5,source_id:'a',title:'Sky',notes:'推荐',
+    focus_highlight:{impact:3},speed_plan:ramp,source:'proxy',gain:.4,speed:1.2};
+  const next=replaceSource(old,{source_id:'b',duration:2,name:'second.mp4'});
+  assert.deepEqual(next,{id:'c1',start:0,end:2,source_id:'b',title:'second.mp4',notes:'',gain:.4,speed:1.2});
+  assert.equal(old.focus_highlight.impact,3);
+  assert.throws(()=>replaceSource(old,{source_id:'b',duration:0}));
+});
+test('a trimmed out impact removes its linked ramp at the exclusive out point', () => {
+  const {clearLostFocus}=require('../app/static/editor-model.js');
+  const clip={start:1,end:3,focus_highlight:{impact:1},speed_plan:ramp};
+  clearLostFocus(clip);
+  assert.equal(clip.speed_plan,ramp);
+  clip.focus_highlight.impact=3;
+  clearLostFocus(clip);
+  assert.deepEqual(clip,{start:1,end:3});
+});
