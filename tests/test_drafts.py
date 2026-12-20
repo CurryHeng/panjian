@@ -43,9 +43,14 @@ def test_motion_search_ignores_export_budget_and_does_not_invent_a_catch(tmp_pat
     plan = dict(clips=[], turns=[dict(start=0, end=6, motion_peak={'value': 0})])
     monkeypatch.setattr(drafts, 'build_plan', lambda *_: plan)
     assert not drafts.search(source, tmp_path, request)['candidates']
-    plan['turns'][0]['motion_peak']['value'] = 20
+    plan['turns'][0]['motion_peak'].update(value=20, time=2.35)
     found, = drafts.search(source, tmp_path, request)['candidates']
     assert found['action'] == 'unknown'
+    assert found['peak_ms'] == 2350
+    plan['pose_hints'] = [dict(time=2, kind='sky'), dict(time=4, kind='layout')]
+    hinted, = drafts.search(source, tmp_path, request)['candidates']
+    assert hinted['action'] == 'unknown'
+    assert hinted['action_hint'] == 'layout' and hinted['hint_ms'] == 4000
     data = drafts.DraftRequest(schema_version=1, project_id='a', base_revision=0, candidates=[found])
     result = drafts.generate(source, data)
     assert result['results'][0]['status'] == 'needs_location'
@@ -71,3 +76,12 @@ def test_applied_draft_effects_and_gain_round_trip(tmp_path, monkeypatch):
                     dict(focus_highlight={**clip['focus_highlight'], 'impact': 4})]:
             assert client.put(url+'/clips', json={'clips': [{**clip, **bad}]}).status_code == 422
         assert client.get(url).json()['clips'] == [saved]
+
+
+def test_local_pose_hints_need_neighboring_person_evidence():
+    from app.highlights import action_hint
+    stand = [(50, 40, 70, 100)]
+    assert action_hint(stand, [(51, 26, 70, 85)], stand) == 'sky'
+    assert action_hint(stand, [(30, 68, 90, 100)], []) == 'layout'
+    assert action_hint(stand, stand, stand) is None
+    assert action_hint([], [(30, 68, 90, 100)], []) is None

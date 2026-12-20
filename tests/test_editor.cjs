@@ -67,3 +67,17 @@ test('a trimmed out impact removes its linked ramp at the exclusive out point', 
   clearLostFocus(clip);
   assert.deepEqual(clip,{start:1,end:3});
 });
+
+const {sourceAxis,outputAt}=require('../app/static/editor-model.js');
+test('align reused footage across sources independently of edit order',()=>{
+  const a=sourceAxis([{source_id:'a',duration:12},{source_id:'b',duration:9}],
+    [{source_id:'b',start:2,end:4},{source_id:'a',start:1,end:5},{source_id:'a',start:4,end:8}]);
+  assert.equal(a.duration,21);
+  assert.deepEqual(a.blocks.map(b=>[b.start,b.end,b.row]),[[14,16,0],[1,5,0],[4,8,1]]);
+});
+test('map source seconds to playback across a cut, overlap and speed ramp',()=>{
+  const p=planClips([{start:3,end:5},{start:12,end:16,speed_plan:[{start:12,end:14,speed:.5},{start:14,end:16,speed:2}]}],[{duration:.2}]);
+  assert.equal(outputAt(p,1,12),2);
+  assert.equal(outputAt(p,1,15),6.3);
+  assert.equal(locate(p,outputAt(p,1,13)).source,13);
+});

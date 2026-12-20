@@ -1,4 +1,9 @@
 // Source selections are independent of the output timeline. Only apply() edits clips.
+function actionLabel(c) {
+  const names={sky:'Sky',layout:'Layout'};
+  return names[c.action] || (names[c.action_hint] ? '疑似 '+names[c.action_hint] : '待确认');
+}
+
 function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnail}) {
   let pid, candidates=[], active, pending, searching=false, generating=false, epoch=0;
   const sources=()=>project?.sources ?? (project ? [project] : []);
@@ -9,7 +14,7 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
   // Match the visible order even if the second recording is marked first.
   const selected=()=>sources().flatMap(s=>candidates.filter(c=>c.asset_id===assetId(s)&&c.checked));
   const ms=n=>Math.round(n*1000);
-  const label=c=>c.action==='sky'?'Sky':c.action==='layout'?'Layout':'待确认';
+  const label=actionLabel;
   const range=c=>time(c.source_in_ms/1000)+' – '+time(c.source_out_ms/1000);
   const storeKey=()=>'panjian-picks-'+pid;
   const statusText=text=>{ $('draft-status').textContent=text; };
@@ -32,7 +37,7 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
     $('clear-focus').hidden=!active?.focus;
     $('set-focus').hidden=$('candidate-kind').hidden=!active;
     $('candidate-title').textContent=active?'候选属性':'原片选区';
-    $('candidate-info').textContent=sourceOf() ? sourceOf().name+(active?' · '+(active.origin==='ai'?'AI 候选':'人工补选'):' · 在播放器下方设置入点和出点'):'请先导入原片';
+    $('candidate-info').textContent=sourceOf() ? sourceOf().name+(active?' · '+(active.origin==='ai'?'AI 候选':'人工补选'):' · 用导轨标记选段'):'请先导入原片';
     $('focus-state').textContent=active ? (active.focus?'已手动定位 · 推进慢放':'待定位 · 可直接生成普通片段，或在下方标记触盘和推进中心'):'';
     $('proposed').hidden=!pending;
     $('catch-add').hidden=!!active;
@@ -44,6 +49,7 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
       catch { statusText('浏览器无法暂存待选列表，刷新前请先应用并保存草稿。'); }
     }
     $('pick-description').textContent=candidates.length?'按原片分组 · 勾选后生成草稿':'暂无候选，可从项目素材划定范围补选。';
+    document.dispatchEvent(new CustomEvent('editor:picks',{detail:candidates}));
     const list=$('picks');
     list.replaceChildren();
     for (const s of sources()) {
@@ -100,7 +106,7 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
       box.style.width=(b-a)/d*100+'%';
     }
   }
-  function openSource(s,c=null){
+  function openSource(s,c=null,at=null){
     if (busy||!s) return;
     active=c;
     if (activeSource!==(s.source_id??null)) switchSource(s.source_id??null);
@@ -118,7 +124,12 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
     showRange();
     paint();
     refresh();
-    playSource({source_id:s.source_id??null,start:+$('start').value,end:+$('end').value},'preview',1);
+    if(at!==null){
+      previewRequest++;
+      previewEnd=null;
+      $('video').pause();
+      $('video').currentTime=at;
+    }else playSource({source_id:s.source_id??null,start:+$('start').value,end:+$('end').value},'preview',1);
   }
   function changeRange(add=false){
     showRange();
@@ -215,7 +226,9 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
       const keep=new Map(candidates.map(c=>[c.id,c]));
       candidates=candidates.filter(c=>c.origin==='manual'||!ids.includes(c.asset_id));
       for (const c of data.candidates) {
-        if(source(c.asset_id)) candidates.push(keep.get(c.id)??{...c,checked:false});
+        if(!source(c.asset_id))continue;
+        const old=keep.get(c.id);
+        candidates.push(old?Object.assign(old,{peak_ms:c.peak_ms,hint_ms:c.hint_ms,action_hint:c.action_hint}):{...c,checked:false});
       }
       for(const old of keep.values()){
         if((old.checked||old===active)&&source(old.asset_id)&&!candidates.includes(old)) candidates.push(old);
@@ -339,5 +352,5 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
     catch(err){statusText(err.message);}
   };
   $('discard-draft').onclick=()=>{if(mixTransport.auditioning) preview('mix');pending=null;controls();statusText('已保留原有剪辑。');};
-  return {syncProject,openSource};
+  return {syncProject,openSource,get picks(){return candidates;}};
 }

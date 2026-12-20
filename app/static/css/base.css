@@ -1,7 +1,7 @@
 /* 设计令牌与基础元素：黑白灰为底，荧光黄绿只做点缀 */
 :root{
   --bg:#0a0a0a;--panel:#121212;--panel-2:#1a1a1a;--line:#2a2a2a;
-  --text:#f4f4f0;--muted:#a0a09a;--lime:#c8f23a;--ink:#0a0a0a;--danger:#ff5a4a;
+  --text:#f4f4f0;--muted:#a0a09a;--lime:#c8f23a;--ink:#0a0a0a;--danger:#ff5a4a;--ai-marker:#54aaff;
   --display:Impact,Haettenschweiler,"Arial Narrow Bold","Microsoft YaHei",sans-serif;
   --body:"Microsoft YaHei","PingFang SC",system-ui,-apple-system,"Segoe UI",sans-serif;
 }
