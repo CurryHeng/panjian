@@ -17,7 +17,30 @@
 .editor small{color:var(--muted);font-size:12px;font-weight:400}
 .editor h2 small{float:right}
 .editor main{max-width:none;padding:0;margin:0}
-.editor .workspace{height:max(412px,calc(100dvh - var(--head) - var(--rail-h)));grid-template-columns:clamp(300px,32vw,650px) minmax(0,1fr) clamp(284px,22vw,410px);grid-template-rows:100%;gap:6px;padding:6px 8px;background:var(--bg);align-items:stretch}
+.editor .workspace{height:max(356px,calc(100dvh - var(--head) - var(--rail-h) - var(--divider)));grid-template-columns:var(--library-w,32%) var(--divider) minmax(0,1fr) var(--divider) var(--inspector-w,22%);grid-template-rows:100%;gap:0;padding:6px 8px 0;background:var(--bg);align-items:stretch}
+.editor main{--divider:10px}
+.splitter{display:grid;place-items:center;position:relative;cursor:col-resize;touch-action:none;user-select:none}
+.splitter::before{content:"";width:2px;height:36px;background:var(--muted);opacity:.55}
+.splitter[aria-orientation=horizontal]{height:var(--divider);cursor:row-resize}
+.splitter[aria-orientation=horizontal]::before{width:48px;height:2px}
+.splitter:is(:hover,:focus-visible,.dragging){background:var(--line)}
+.splitter:is(:hover,:focus-visible,.dragging)::before{background:var(--text);opacity:1}
+.splitter:focus-visible{outline:2px solid var(--lime);outline-offset:-2px}
+.editor main:has(.splitter.dragging){user-select:none}
+@media(min-width:961px){
+  .editor main{--rail-h:var(--sequence-h,clamp(250px,33vh,358px));--lane:calc(var(--rail-h) - 164px)}
+  .editor .library{container-type:inline-size}
+  .editor .viewer{container-type:inline-size}
+  @container (max-width:520px){
+    .editor #source-view:has(#source-range:not([hidden])) .screen{min-height:116px}
+    .editor #source-range,.editor #source-range label{gap:4px}
+    .editor #source-range input{width:68px}
+  }
+  @container (max-width:335px){
+    .editor .library-tabs{gap:10px}
+    .library-tabs svg{display:none}
+  }
+}
 .editor :is(.library,.inspector,.viewer,.sequence){min-width:0;background:var(--panel)}
 .editor :is(.library,.tool-body,.viewer){overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
 .library,.tool-body{padding:16px}
@@ -139,8 +162,15 @@
 .shot.moving{opacity:.65;z-index:4;cursor:grabbing}
 .caption{display:block;font-size:12px;text-align:left;padding:0 10px;line-height:22px;overflow:hidden;text-overflow:ellipsis}
 .caption b{font-family:var(--display);letter-spacing:1px;margin-right:6px}
-.frames{display:flex;height:calc(100% - 22px);pointer-events:none;overflow:hidden}
+.frames{display:flex;height:calc(100% - 22px);pointer-events:none;overflow:hidden;container-type:size}
 .frames img{flex:1;min-width:0;object-fit:cover}
+/* Show fewer evenly spaced frames on tall tracks without decoding during a drag. */
+@container (120px < height <= 220px){
+  .frames img:nth-child(even){display:none}
+}
+@container (height > 220px){
+  .frames img:not(:nth-child(3n+1)){display:none}
+}
 .shot i{position:absolute;top:0;bottom:0;width:10px;cursor:ew-resize;background:var(--line);opacity:.5}
 .shot i[data-edge=start]{left:0}
 .shot i[data-edge=end]{right:0}
@@ -157,6 +187,7 @@
 /* Extend the grab area down the entire line without widening the visible playhead. */
 #needle:after{content:"";position:absolute;inset:0 -5px}
 @media(max-width:960px){
+  .splitter{display:none}
   .editor main{display:flex;flex-direction:column}
   .editor .workspace{display:contents}
   .editor .viewer{order:1;height:clamp(390px,53dvh,620px)}
@@ -287,7 +318,6 @@
 @media(max-width:1160px){
   .library-tabs svg,.editor .guide{display:none}
   .editor .library-tabs{gap:10px}
-  .editor .workspace{grid-template-columns:280px minmax(0,1fr) 272px}
   .editor .brand small{display:none}
   .editor #save-state{display:none}
   .transport{gap:9px}

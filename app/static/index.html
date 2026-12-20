@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>剪辑工作台 · 盘见</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/css/editor.css?v=20261219-3"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>剪辑工作台 · 盘见</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/css/editor.css?v=20261219-4"></head>
 <body class="editor">
 <header class="topbar">
   <a class="brand" href="/" title="返回首页" aria-label="盘见 · 返回首页"><b>盘见</b><small>PANJIAN</small></a>
@@ -12,7 +12,7 @@
 </header>
 <main>
 <div class="workspace">
-  <aside class="library">
+  <aside class="library" id="library-panel">
     <button id="toggle-assets" class="button secondary" aria-expanded="false">展开</button>
     <h2>素材库</h2>
     <div class="tabs library-tabs">
@@ -62,6 +62,7 @@
     <section id="audio-panel" hidden><button id="upload-audio" class="button secondary">导入音频</button><div id="audio-list"></div></section>
     <div id="batch-progress" role="status"></div>
   </aside>
+  <div class="splitter" data-panel="library" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="library-panel" aria-label="素材区宽度" title="左右拖动调整素材区宽度，双击恢复默认"></div>
   <section class="viewer">
     <div class="tabs views">
       <button data-view="source">原片</button>
@@ -111,7 +112,8 @@
     </div>
     <div id="job" aria-live="polite"></div>
   </section>
-  <aside class="inspector">
+  <div class="splitter" data-panel="inspector" role="separator" tabindex="0" aria-orientation="vertical" aria-controls="inspector-panel" aria-label="属性区宽度" title="左右拖动调整属性区宽度，双击恢复默认"></div>
+  <aside class="inspector" id="inspector-panel">
     <div class="tabs tools">
       <button data-tool="shot">片段</button><button data-tool="mark">原片</button>
       <button data-tool="music">配乐</button><button data-tool="download">下载</button>
@@ -180,7 +182,8 @@
     </div>
   </aside>
 </div>
-<section class="sequence" aria-label="成片时间轴">
+<div class="splitter" data-panel="sequence" role="separator" tabindex="0" aria-orientation="horizontal" aria-controls="sequence-panel" aria-label="成片导轨高度" title="上下拖动调整导轨高度，双击恢复默认"></div>
+<section class="sequence" id="sequence-panel" aria-label="成片时间轴">
   <div class="transport">
     <h2>成片导轨 <span id="count">0</span></h2>
     <span id="total">共 0 秒</span>
@@ -214,5 +217,6 @@
 <script src="/static/editor-model.js?v=20261219-3"></script>
 <script src="/static/draft-loader.js?v=20261219-3"></script>
 <script src="/static/workflow.js?v=20261219-3"></script>
+<script src="/static/editor-layout.js?v=20261219-4"></script>
 <script src="/static/editor.js?v=20261219-3"></script>
 </body></html>
