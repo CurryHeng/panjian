@@ -5,6 +5,7 @@ from typing import Literal
 from app.speed import clip_duration
 
 Effect = Literal['cut', 'fade', 'slideleft', 'fadeblack', 'wipeleft']
+MAX_TRANSITION_SECONDS = 2
 
 
 def _recommend(left, right, motion):
@@ -37,17 +38,19 @@ def _recommend(left, right, motion):
 
 
 def plan_transitions(clips, motion, overrides=()):
-    choices = {(item['left'], item['right']): item.get('override') for item in overrides}
+    choices = {(item['left'], item['right']): item for item in overrides}
     result = []
     for left, right in zip(clips, clips[1:]):
         recommended, reason = _recommend(left, right, motion)
-        override = choices.get((left['id'], right['id']))
+        choice = choices.get((left['id'], right['id']), {})
+        override = choice.get('override')
+        requested = choice.get('requested_duration')
         effect = override or recommended
         lengths = [clip_duration(c) for c in (left, right)]
-        frames = math.floor(30 * min(0.3, min(lengths) / 2) + 1e-8)
+        frames = math.floor(30 * min(requested if requested is not None else .3, min(lengths) / 2) + 1e-8)
         if frames < 2:
             effect, reason = 'cut', '片段过短，直接切换'
         result.append(dict(left=left['id'], right=right['id'], recommended=recommended,
-                           override=override, effect=effect, reason=reason,
+                           override=override, requested_duration=requested, effect=effect, reason=reason,
                            duration=0 if effect == 'cut' else frames / 30))
     return result

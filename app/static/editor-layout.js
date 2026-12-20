@@ -31,10 +31,10 @@ if (typeof document !== 'undefined') (function initLayout() {
   const workspace = main.querySelector('.workspace');
   const handles = main.querySelectorAll('.splitter');
   const desktop = matchMedia('(min-width:961px)');
-  const storageKey = 'panjian.editor.layout.v1';
+  const storageKey = 'zhuying.editor.layout.v1';
   let ratios = {}, layout, width, height, drag;
   try {
-    ratios = {...JSON.parse(localStorage.getItem(storageKey))};
+    ratios = {...JSON.parse(readZhuyingStorage(localStorage, storageKey))};
   } catch { /* Storage is optional in private windows. */ }
 
   function render() {

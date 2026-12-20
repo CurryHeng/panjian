@@ -1,10 +1,14 @@
 function catchSpeedPlan(clip) {
-  const {impact} = clip.catch_highlight;
+  const {impact, slow_before, slow_after, slow_rate} = clip.catch_highlight;
   if (!(clip.start + 0.5 <= impact && impact <= clip.end - 0.5)) {
     return [];
   }
-  const cuts = [clip.start, impact - 0.38, impact - 0.14, impact + 0.18, impact + 0.42, clip.end];
-  return [1, 0.65, 0.3, 0.65, 1].map((speed, i) => ({start: cuts[i], end: cuts[i + 1], speed}));
+  const custom = slow_rate != null;
+  const cuts = custom
+    ? [clip.start, impact - slow_before - .16, impact - slow_before, impact + slow_after, impact + slow_after + .10, clip.end]
+    : [clip.start, impact - .38, impact - .14, impact + .18, impact + .42, clip.end];
+  const rates = slow_rate === 1 ? [1, 1, 1, 1, 1] : [1, .65, slow_rate ?? .3, .65, 1];
+  return rates.map((speed, i) => ({start: cuts[i], end: cuts[i + 1], speed}));
 }
 
 function catchFraming(highlight, sourceTime) {
@@ -13,10 +17,22 @@ function catchFraming(highlight, sourceTime) {
     return u * u * (3 - 2 * u);
   };
   const time = sourceTime - highlight.impact;
-  const zoom = 1 + (highlight.zoom - 1) * (smooth((time + 0.46) / 0.34) - smooth((time - 0.18) / 0.28));
+  const before = highlight.slow_before, after = highlight.slow_after;
+  const enter = before == null ? (time + .46) / .34 : (time + before + .18) / .18;
+  const leave = after == null ? (time - .18) / .28 : (time - after) / .12;
+  const zoom = 1 + (highlight.zoom - 1) * (smooth(enter) - smooth(leave));
   const size = 1 / zoom;
   const origin = center => Math.min(1 - size, Math.max(0, center - size / 2));
-  return {x: origin(highlight.x), y: origin(highlight.y), size};
+  const track = highlight.track || [];
+  function center(axis) {
+    if (!track.length) return highlight[axis];
+    const index = track.findIndex(point => point.time > sourceTime);
+    if (index === 0) return track[0][axis];
+    if (index === -1) return track.at(-1)[axis];
+    const first = track[index - 1], second = track[index];
+    return first[axis] + (second[axis] - first[axis]) * (sourceTime - first.time) / (second.time - first.time);
+  }
+  return {x: origin(center('x')), y: origin(center('y')), size};
 }
 
 if (typeof module !== 'undefined' && module.exports) {

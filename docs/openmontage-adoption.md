@@ -4,7 +4,7 @@
 
 ## 采纳范围
 
-保留盘见现有 FastAPI、原生前端、FFmpeg 和本机素材流程。本次研究上游文档，按项目需要独立实现技术检查；未安装 OpenMontage、未复制其源码或技能文件，未添加 Remotion/HyperFrames 或外部 API 依赖。
+保留逐影现有 FastAPI、原生前端、FFmpeg 和本机素材流程。本次研究上游文档，按项目需要独立实现技术检查；未安装 OpenMontage、未复制其源码或技能文件，未添加 Remotion/HyperFrames 或外部 API 依赖。
 
 上游 video-editing 主要面向口播；sound-design 包含较多讲解混音规则，因此没有直接套用删停顿、压低配乐或固定响度等要求。当前运动集锦以真实动作与音乐为主，讲解继续后置。
 

@@ -1,4 +1,4 @@
-# 盘见 PANJIAN — 协作说明
+# 逐影 ZHUYING — 协作说明
 
 运动视频集锦 AI 剪辑工具。本机服务分别提供封面和剪辑工作台。
 本文件是本仓库所有编码助手（Codex / Claude / Cursor 等）的入口，**改界面前必须先读完
@@ -52,5 +52,7 @@ python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8765
 - 不要用图库照片换掉现有题图以外的位置，新增图片必须写明授权和作者。
 
 ## 运动混剪与技术检查
+
+涉及逐影 Sky / Layout 初筛、复核、推进慢放、自动剪辑草稿或识别回归时，先读 [逐影接盘高光 Skill](.agents/skills/zhuying-highlights/SKILL.md)。可显式调用 `$zhuying-highlights`。
 
 后续剪辑、声音与导出开发参考 [docs/openmontage-adoption.md](docs/openmontage-adoption.md)。保留动作完整性，区分技术质检和精彩识别；报告测量值，不编造音乐、动作或响度结论。

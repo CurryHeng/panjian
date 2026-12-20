@@ -1,40 +1,42 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>剪辑工作台 · 盘见</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/css/editor.css?v=20261219-4"><link rel="stylesheet" href="/static/css/studio.css?v=1"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>剪辑工作台 · 逐影</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/css/editor.css?v=20261219-4"><link rel="stylesheet" href="/static/css/studio.css?v=3"></head>
 <body class="editor">
 <header class="topbar">
-  <a class="brand" href="/" title="返回首页" aria-label="盘见 · 返回首页"><b>盘见</b><small>PANJIAN</small></a>
+  <a class="brand" href="/" title="返回首页" aria-label="逐影 · 返回首页"><b>逐影</b><small>ZHUYING</small></a>
   <button class="button secondary" id="new-project">新建项目</button>
   <div class="project-picker"><label for="projects">当前项目</label><select id="projects"><option value="">还没有素材，请先导入视频</option></select></div>
   <div id="save-state">尚未选择素材</div>
   <button id="save" class="button secondary" disabled>保存</button>
   <button id="export" class="button primary" disabled>导出集锦</button>
 </header>
+<dialog id="preselect-dialog" aria-labelledby="preselect-title"><header class="preselect-header"><h2 id="preselect-title">高光预选</h2><button id="close-preselect" class="button secondary" type="button">返回工作台</button></header></dialog>
 <main>
 <div class="workspace">
   <aside class="library" id="library-panel">
     <button id="toggle-assets" class="button secondary" aria-expanded="false">展开</button>
     <h2>素材库</h2>
     <div class="tabs library-tabs">
-      <button id="show-assets" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M2 5h8l2 3h10v12H2zM2 10h20"/></svg>视频</button>
-      <button id="show-picks"><svg viewBox="0 0 24 24"><path d="M10 3Q10 13 1 13Q10 13 10 22Q10 13 19 13Q10 13 10 3ZM18 1v8M14 5h8"/></svg>AI 选片 <span id="selection-info">0</span></button>
-      <button id="show-audio"><svg viewBox="0 0 24 24"><path d="M8 18V5L20 3V16M8 9L20 7"/><ellipse cx="5" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/></svg>音频</button>
+      <button id="show-assets" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M2 5h8l2 3h10v12H2zM2 10h20"/></svg>素材</button>
+      <button id="show-picks"><svg viewBox="0 0 24 24"><path d="M10 3Q10 13 1 13Q10 13 10 22Q10 13 19 13Q10 13 10 3ZM18 1v8M14 5h8"/></svg>AI 选片</button>
+      <button id="show-audio" hidden>已导入音频</button>
       <button id="show-music">配乐</button>
       <button id="show-cuts">转场</button>
       <button id="show-speed">变速</button>
     </div>
-    <div id="search-state" role="status"></div>
     <section id="picked-panel" hidden>
+      <button id="leave-picks" class="text-button" type="button" hidden>返回工作台</button>
+      <fieldset id="scan-assets"><legend>参与找片的视频</legend><div id="scan-list"></div></fieldset>
       <div class="search-tools">
         <select id="actions" aria-label="查找动作"><option value="both">Sky + Layout</option><option value="sky">Sky</option><option value="layout">Layout</option></select>
-        <button id="regenerate" class="button secondary">重新找片</button>
+        <button id="regenerate" class="button secondary">查找高光</button>
+        <button id="cancel-scan" class="text-button" hidden>停止</button>
       </div>
-      <p class="hint" id="pick-description"></p>
+      <div id="search-state" role="status"></div>
+      <label class="uncertain-picks" id="uncertain-picks" hidden><input id="show-uncertain-picks" type="checkbox">显示待确认</label>
       <div id="picks"></div>
-      <button id="more-assets" class="button secondary">从原片补选</button>
       <div class="generate-bar">
-        <p class="hint">本机编排，不上传画面。外部视觉分析暂未接入。</p>
-        <button id="generate" class="button primary" disabled>生成剪辑草稿</button>
+        <button id="generate" class="button primary" disabled>自动剪辑</button>
         <p id="draft-status" class="hint" role="status"></p>
       </div>
       <section id="proposed" hidden>
@@ -48,10 +50,16 @@
     <section id="asset-panel">
     <label class="button secondary" id="upload-label" tabindex="0" role="button">
       <svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/></svg>导入素材
-      <input id="file" multiple type="file" accept="video/*,.mkv,.m4v" hidden>
+      <input id="file" multiple type="file" accept=".mp4,.mov,.mkv,.webm,.avi,.m4v,.mp3,.wav,.m4a,.aac,.flac,.ogg,.jpg,.jpeg,.png,.webp" hidden>
     </label>
     <p id="asset-guide" class="hint">拖入视频或多选文件 · 单条上限 2 GiB</p>
     <input id="target-seconds" type="hidden" value="60">
+    <div class="asset-filters" aria-label="素材类型">
+      <button type="button" data-asset-kind="all" aria-pressed="true">全部</button>
+      <button type="button" data-asset-kind="video" aria-pressed="false">视频</button>
+      <button type="button" data-asset-kind="audio" aria-pressed="false">音频</button>
+      <button type="button" data-asset-kind="image" aria-pressed="false">图片</button>
+    </div>
     <div id="asset-list"></div>
     <div id="metadata"></div>
     <section id="source-tools" aria-label="项目素材" hidden>
@@ -70,8 +78,9 @@
   <section class="viewer">
     <div class="tabs views">
       <button data-view="source">原片</button>
-      <button data-view="mix">成片预览</button>
-      <button data-view="output" disabled>已导出成片</button>
+      <button data-view="mix">实时预览</button>
+      <button data-view="output" hidden disabled>已导出成片</button>
+      <button data-view="quality" id="quality-preview" type="button" disabled title="按导出规格渲染">成片预览</button>
       <span id="source-name">等待导入</span>
       <select id="screen-scale" aria-label="预览缩放"><option value="1">适应</option><option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option></select>
       <button id="expand-view"></button>
@@ -99,6 +108,7 @@
     <p id="mix-state" class="hint" role="status">添加片段后，按当前顺序预览画面、配乐与现场声。</p>
     <p class="hint">转场处预览直接跳段，完整画面与原声淡化效果见导出成片。</p>
   </section></div>
+    <div id="quality-view" hidden><div class="screen"><video id="quality-video" controls playsinline preload="metadata" aria-label="高清成片预览"></video></div></div>
     <div id="output-view" hidden><section id="combined-output" hidden>
     <div class="section-heading"><h2>完整集锦</h2><span id="combined-info"></span></div>
     <div id="combined-player"></div>
@@ -113,7 +123,7 @@
   <aside class="inspector" id="inspector-panel">
     <div class="tabs tools">
       <button data-tool="idea">AI 思路</button><button data-tool="shot">片段</button><button data-tool="mark">参数</button>
-      <button data-tool="music">配乐</button><button data-tool="download">下载</button>
+      <button data-tool="music">配乐</button><button data-tool="download" hidden>下载</button>
     </div>
     <div class="tool-body">
       <section id="idea-tool" hidden><h2>AI 剪辑思路</h2><div id="idea-summary"></div><div id="idea-list"></div></section>
@@ -123,6 +133,7 @@
         <label id="replace-field" hidden>来源素材<select id="replace-source"></select></label>
         <label id="gain-field" hidden>片段原声<input id="clip-gain" type="range" min="0" max="100" value="100"><output id="gain-value">100%</output></label>
         <div id="clips"></div>
+        <section id="speed-sections" hidden aria-label="分段变速"></section>
         <p class="hint">标题与备注仅用于整理，不会写入成片。</p>
       </section>
       <div id="mark-tool" hidden><section class="clip-builder">
@@ -183,7 +194,7 @@
       <div id="download-tool" hidden><h2>导出记录</h2>
         <p id="download-hint" class="hint">导出集锦后可在这里下载。</p>
         <div id="downloads"></div>
-    <div id="download-options" hidden><label for="download-name">下载文件名</label><input id="download-name" type="text" value="panjian-highlight.mp4" maxlength="120" aria-describedby="download-help"><button id="choose-location" class="button secondary" type="button">选择保存位置</button><small id="download-help">支持的浏览器可以选择文件夹。否则使用浏览器默认下载位置。</small></div>
+    <div id="download-options" hidden><label for="download-name">下载文件名</label><input id="download-name" type="text" value="zhuying-highlight.mp4" maxlength="120" aria-describedby="download-help"><button id="choose-location" class="button secondary" type="button">选择保存位置</button><small id="download-help">支持的浏览器可以选择文件夹。否则使用浏览器默认下载位置。</small></div>
 
       </div>
       <p class="rights">导出前请确认出镜与配乐授权、分享范围。分享时请说明自动剪辑、变速等实际改编。</p>
@@ -206,13 +217,20 @@
     <div class="zoom"><button id="fit-track" type="button"></button><input id="zoom" aria-label="导轨缩放" type="range" min="1" max="20" step=".25" value="1"><button id="magnify" type="button"></button></div>
   </div>
   <div class="lanes">
-    <div class="lane-labels">
-      <span>时间</span><span>原片</span><span>AI 成片</span><span>特效</span><span>配乐</span>
+    <div class="lane-labels" id="edit-labels" aria-hidden="true">
+      <span></span>
+      <span title="视频轨"><svg viewBox="0 0 24 24"><path d="M3 5H21V19H3ZM8 5V19M16 5V19M3 12H8M16 12H21"/></svg></span>
+      <span title="音频轨"><svg viewBox="0 0 24 24"><path d="M9 18V5L20 3V16M9 9L20 7"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="16" rx="3" ry="2.5"/></svg></span>
+    </div>
+    <div class="lane-labels" id="pick-labels" hidden>
+      <span></span><span>原片</span><span>AI</span><span>人工</span>
     </div>
     <div id="rail-scroll">
       <div id="rail">
-        <div id="ruler" role="slider" aria-label="原片时间指针" aria-valuemin="0" tabindex="0"></div>
-        <div id="originals"></div>
+        <div id="ruler" role="slider" aria-label="成片播放头" aria-valuemin="0" tabindex="0"></div>
+        <div id="originals" hidden></div>
+        <div id="ai-lane" class="pick-lane" aria-label="AI 候选" hidden></div>
+        <div id="manual-lane" class="pick-lane" aria-label="人工补选" title="拖动空白处补选片段" hidden></div>
         <div id="marks"></div>
         <div id="shots"></div>
         <div id="effects"></div>
@@ -224,11 +242,12 @@
 </section>
 <div id="notice" role="status" aria-live="polite"></div>
 </main>
-<script src="/static/transitions.js"></script><script src="/static/app.js?v=20261220-1"></script><script src="/static/batch.js?v=20261220-1"></script><script src="/static/catch-highlight.js?v=20261220-1"></script><script src="/static/mix-preview.js?v=20261220-1"></script>
-<script src="/static/editor-model.js?v=20261220-1"></script>
+<script src="/static/storage.js"></script>
+<script src="/static/transitions.js?v=2"></script><script src="/static/app.js?v=20261220-3"></script><script src="/static/batch.js?v=20261220-1"></script><script src="/static/catch-highlight.js?v=20261220-1"></script><script src="/static/mix-preview.js?v=20261220-2"></script>
+<script src="/static/editor-model.js?v=20261220-2"></script>
 <script src="/static/draft-loader.js?v=20261220-1"></script>
-<script src="/static/workflow.js?v=20261220-1"></script>
-<script src="/static/editor-layout.js?v=20261219-4"></script>
-<script src="/static/studio.js?v=1"></script>
-<script src="/static/editor.js?v=20261220-1"></script>
+<script src="/static/workflow.js?v=20261220-4"></script>
+<script src="/static/editor-layout.js?v=20261219-5"></script>
+<script src="/static/studio.js?v=3"></script>
+<script src="/static/editor.js?v=20261220-2"></script>
 </body></html>

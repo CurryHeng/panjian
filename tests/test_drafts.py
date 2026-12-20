@@ -1,4 +1,6 @@
 from fastapi.testclient import TestClient
+from time import monotonic, sleep
+
 from app.main import create_app
 
 
@@ -85,3 +87,77 @@ def test_local_pose_hints_need_neighboring_person_evidence():
     assert action_hint(stand, [(30, 68, 90, 100)], []) == 'layout'
     assert action_hint(stand, stand, stand) is None
     assert action_hint([], [(30, 68, 90, 100)], []) is None
+
+
+def test_batch_agent_uses_selected_sources_and_preserves_unlocated_manual_pick(tmp_path, monkeypatch):
+    from app import catch_agent
+
+    files = []
+    monkeypatch.setattr('app.main.probe', lambda _: dict(duration=10, width=320, height=180))
+    monkeypatch.setattr(catch_agent, 'configured_model', lambda _: object())
+
+    def scan(config, source, duration, kinds, update, cancelled):
+        assert kinds == ('sky',)
+        files.append(source.name)
+        update(1, 1, [dict(kind='sky', start_ms=1000, end_ms=5000, contact_ms=3000)], [])
+
+    def focus(config, source, start, end, hint, kind):
+        assert source.name in files
+        if (start, end) == (5000, 7000):
+            assert hint is None
+            return dict(status='pending', reason='没有连续控盘证据')
+        assert (start, end, hint) == (2100, 4100, 3000)
+        track = [dict(time=t, x=x, y=.5) for t, x in [(2.7, .2), (3, .3), (3.4, .4)]]
+        effect = dict(kind='sky', impact=3, x=.3, y=.5, zoom=2, track=track,
+                      slow_before=.19, slow_after=.25, slow_rate=.35)
+        return dict(status='confirmed', start=2.3, end=4, effect=effect, evidence='落地控盘')
+
+    monkeypatch.setattr(catch_agent, 'scan_source', scan)
+    monkeypatch.setattr(catch_agent, 'plan_edit', focus)
+    with TestClient(create_app(tmp_path)) as client:
+        pid = client.post('/api/batches').json()['id']
+        url = f'/api/projects/{pid}'
+        for name in ('a.mp4', 'b.mp4', 'c.mp4'):
+            project = client.post(url+'/sources', files={'file': (name, b'video')}).json()
+        a, b, c = [item['source_id'] for item in project['sources']]
+        search = url+'/catch-agent/search'
+        assert client.post(search, json=dict(asset_ids=[c, a], kind='sky')).status_code == 202
+        deadline = monotonic() + 4
+        while (data := client.get(search).json())['status'] == 'running' and monotonic() < deadline:
+            sleep(.01)
+        assert data['status'] == 'completed'
+        assert [item['asset_id'] for item in data['candidates']] == [c, a]
+        assert files == [c+'.mp4', a+'.mp4']
+        automatic = dict(id='ai', asset_id=c, origin='ai', action='sky',
+                         source_in_ms=2100, source_out_ms=4100, hint_ms=3000)
+        manual = dict(id='manual', asset_id=a, origin='manual', action='unknown',
+                      source_in_ms=5000, source_out_ms=7000)
+        rejected = dict(manual, id='rejected', origin='ai', action='sky')
+        request = dict(project_id=pid, schema_version=1, base_revision=project['revision'],
+                       candidates=[automatic, rejected, manual], provider='qwen')
+        draft = client.post(url+'/drafts', json=request)
+        assert draft.is_success, draft.text
+        timeline = draft.json()['timeline']
+        featured, unresolved, ordinary = timeline['tracks'][0]['clips']
+        assert (featured['source_in_ms'], featured['source_out_ms']) == (2100, 4100)
+        assert featured['focus_highlight']['track'][1]['time_ms'] == 3000
+        assert featured['speed_segments'][2]['rate'] == .35
+        assert timeline['transitions'][0]['effect'] == 'fade'
+        assert (ordinary['source_in_ms'], ordinary['source_out_ms']) == (5000, 7000)
+        rejected_result = draft.json()['results'][1]
+        assert rejected_result == dict(candidate_id='rejected', clip_id=unresolved['id'], status='needs_location',
+                                       reason='没有连续控盘证据')
+        assert (unresolved['source_in_ms'], unresolved['source_out_ms']) == (5000, 7000)
+        assert 'focus_highlight' not in unresolved and 'speed_segments' not in unresolved
+        assert draft.json()['results'][2]['status'] == 'needs_location'
+        empty = client.post(url+'/drafts', json={**request, 'candidates': [rejected]})
+        assert empty.is_success
+        assert len(empty.json()['timeline']['tracks'][0]['clips']) == 1
+        twenty = [dict(automatic, id=f'ai-{i}') if i % 2 == 0 else dict(rejected, id=f'ai-{i}')
+                  for i in range(20)]
+        response = client.post(url+'/drafts', json={**request, 'candidates': twenty})
+        assert response.is_success, response.text
+        payload = response.json()
+        assert [row['candidate_id'] for row in payload['results']] == [item['id'] for item in twenty]
+        assert len(payload['timeline']['tracks'][0]['clips']) == 20
+        assert client.get(url).json()['clips'] == []

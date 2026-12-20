@@ -56,6 +56,19 @@ function loadDraft(draft, projectId, revision, assets) {
       check(['sky','layout','focus'].includes(kind));
       // Unlike legacy catch_highlight this never synthesizes a second speed ramp.
       clip.focus_highlight={kind,impact:h.impact_ms/1000,x:h.x,y:h.y,zoom:h.zoom};
+      if (h.track) {
+        check(Array.isArray(h.track) && h.track.length>=2 && h.track.length<=7);
+        clip.focus_highlight.track=h.track.map((p,i)=>{
+          check(Number.isSafeInteger(p.time_ms) && p.time_ms>=0 && p.time_ms<=known.get(c.asset_id).duration_ms &&
+            (!i || p.time_ms>h.track[i-1].time_ms) && [p.x,p.y].every(n=>Number.isFinite(n)&&n>=0&&n<=1));
+          return {time:p.time_ms/1000,x:p.x,y:p.y};
+        });
+      }
+      if ([h.slow_before,h.slow_after,h.slow_rate].some(n=>n!=null)) {
+        check(h.slow_before>=.05 && h.slow_before<=.3 && h.slow_after>=.05 && h.slow_after<=.38 &&
+              h.slow_rate>=.3 && h.slow_rate<=1);
+        Object.assign(clip.focus_highlight,{slow_before:h.slow_before,slow_after:h.slow_after,slow_rate:h.slow_rate});
+      }
     }
     if (i) {
       const left=items[i-1].id;

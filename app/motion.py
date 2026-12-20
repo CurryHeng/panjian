@@ -5,12 +5,17 @@ import numpy as np
 
 def player_boxes(outputs, size=416):
     """Decode NanoDet distance distributions in the padded detector image."""
+    return [box for box, _ in object_boxes(outputs, 0, 0.35, size=size, min_height=8)]
+
+
+def object_boxes(outputs, class_index, threshold, *, size=416, min_height=3):
+    """Decode and suppress overlapping NanoDet boxes for one COCO class."""
     boxes, scores = [], []
     classes = [out for out in outputs if out.shape[-1] == 80]
     regression = {out.shape[1]: out[0] for out in outputs if out.shape[-1] == 32}
     for level in classes:
-        confidence = level[0, :, 0]
-        indices = np.flatnonzero(confidence >= 0.35)
+        confidence = level[0, :, class_index]
+        indices = np.flatnonzero(confidence >= threshold)
         if not len(indices):
             continue
         grid = int(np.sqrt(len(confidence)))
@@ -23,13 +28,17 @@ def player_boxes(outputs, size=416):
             y = (i // grid + 0.5) * stride - 0.5
             x1, y1 = max(0, round(x-left)), max(0, round(y-top))
             x2, y2 = min(size, round(x+right)), min(size, round(y+bottom))
-            if x2-x1 >= 3 and y2-y1 >= 8:
+            if x2-x1 >= 3 and y2-y1 >= min_height:
                 boxes.append([x1, y1, x2-x1, y2-y1])
                 scores.append(float(confidence[i]))
     if not boxes:
         return []
-    kept = cv2.dnn.NMSBoxes(boxes, scores, 0.34, 0.45)
-    return [(x, y, x+w, y+h) for x, y, w, h in (boxes[i] for i in np.ravel(kept))]
+    kept = cv2.dnn.NMSBoxes(boxes, scores, threshold - 1e-5, 0.45)
+    detections = []
+    for index in np.ravel(kept):
+        x, y, w, h = boxes[index]
+        detections.append(((x, y, x+w, y+h), scores[index]))
+    return detections
 
 
 def _background(frame, boxes):
@@ -81,8 +90,13 @@ def _fit(src, dst):
 
 
 def motion_score(previous, current, previous_boxes, boxes):
+    return motion_with_subject(previous, current, previous_boxes, boxes)[0]
+
+
+def motion_with_subject(previous, current, previous_boxes, boxes):
+    """Return the frame motion score and the index of the most active person."""
     if not boxes:
-        return 0.0
+        return 0.0, None
     mask = _background(current, boxes)
     matrix = camera_transform(previous, current, _background(previous, previous_boxes), mask)
     if matrix is None:
@@ -99,17 +113,18 @@ def motion_score(previous, current, previous_boxes, boxes):
     background = diff[valid & (mask > 0) & (current > 0)]
     baseline = float(np.mean(background)) if background.size else 0
     scores = []
-    for x, y, right, bottom in boxes:
+    for index, (x, y, right, bottom) in enumerate(boxes):
         region = valid[y:bottom, x:right]
         if region.mean() < 0.6:
             continue
         # A mean per detected body area gives similar weight to a small distant
         # player and a large nearby player moving the same fraction of a body.
         local = diff[y:bottom, x:right][region]
-        scores.append(max(0.0, float(local.mean()) - baseline))
+        scores.append((max(0.0, float(local.mean()) - baseline), index))
     if not scores:
-        return 0.0
+        return 0.0, None
     # Local differences are larger than whole-frame averages. Keep headroom
     # below the existing 30-point saturation and 12-point transition thresholds.
-    score = 0.30 * float(np.mean(sorted(scores, reverse=True)[:3]))
-    return score if matrix is not None else min(10.0, score * 0.5)
+    ranked = sorted(scores, key=lambda row: row[0], reverse=True)
+    score = 0.30 * float(np.mean([value for value, _ in ranked[:3]]))
+    return (score if matrix is not None else min(10.0, score * 0.5)), ranked[0][1]

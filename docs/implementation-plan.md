@@ -1,4 +1,4 @@
-# Panjian local clipping Implementation Plan
+# Zhuying local clipping Implementation Plan
 
 > **For agentic workers:** Execute inline with executing-plans, test-driven-development and verification-before-completion. Steps use checkbox syntax.
 

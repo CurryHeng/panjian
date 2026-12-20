@@ -3,8 +3,8 @@ from functools import lru_cache
 from pathlib import Path
 import subprocess
 import uuid
-import os
 from app.backtrack import apply_backtrack
+from app.settings import setting
 
 from app.motion import motion_score, player_boxes
 
@@ -93,9 +93,9 @@ def frame_scores(source, disc_observations=None):
 
 def build_plan(source, duration):
     from app.turns import split_turns, plan_from_turns, proxy_events
-    if os.environ.get('PANJIAN_TURN_PLAN','1') == '0':
+    if setting('ZHUYING_TURN_PLAN', '1') == '0':
         frames = frame_scores(source)
-        plan = plan_from_scores(frames, duration, backtrack_enabled=os.environ.get('PANJIAN_START_BACKTRACK', '1') != '0')
+        plan = plan_from_scores(frames, duration, backtrack_enabled=setting('ZHUYING_START_BACKTRACK', '1') != '0')
     else:
         observations=[]
         frames=frame_scores(source, observations)
@@ -109,7 +109,7 @@ def build_plan(source, duration):
                 begin=None
         events=proxy_events(frames,duration)
         turns=split_turns(events,duration,uncertain)
-        plan=plan_from_turns(turns,duration,frames,speed_ramp=os.environ.get('PANJIAN_SPEED_RAMP','1')!='0')
+        plan=plan_from_turns(turns,duration,frames,speed_ramp=setting('ZHUYING_SPEED_RAMP', '1')!='0')
         plan['pose_hints'] = [{'time': o['time'], 'kind': o.pop('pose_hint')}
                               for o in observations if 'pose_hint' in o]
         from app.evaluation import fingerprint

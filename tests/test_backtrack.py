@@ -21,14 +21,14 @@ def test_disabled_short_and_tail_only():
 
 
 def test_environment_switch_controls_build_plan(monkeypatch):
-    monkeypatch.setenv('PANJIAN_TURN_PLAN','0')
+    monkeypatch.setenv('ZHUYING_TURN_PLAN','0')
     from app import highlights
     monkeypatch.setattr(highlights, 'frame_scores', lambda source: [(0,0,0)]*60)
-    monkeypatch.setenv('PANJIAN_START_BACKTRACK','0')
+    monkeypatch.setenv('ZHUYING_START_BACKTRACK','0')
     off=highlights.build_plan('unused',30)
     assert off['start_backtrack']['enabled'] is False
     assert off['strategy']=='person_motion_windows_v3_tail'
-    monkeypatch.delenv('PANJIAN_START_BACKTRACK')
+    monkeypatch.delenv('ZHUYING_START_BACKTRACK')
     on=highlights.build_plan('unused',30)
     assert on['start_backtrack']['enabled'] is True
     assert on['strategy']=='person_motion_windows_v4_tail_backtrack'

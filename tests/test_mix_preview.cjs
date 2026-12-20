@@ -12,6 +12,17 @@ test('a catch plays at 0.3× on contact and restores the full frame afterwards',
   assert.deepEqual(catchFraming(catch_highlight, 11), {x: 0.75, y: 0.475, size: 0.25});
   assert.equal(catchFraming(catch_highlight, 11.8).size, 1);
 });
+
+test('an Agent edit follows source-frame centers and uses the configured slow interval', () => {
+  const effect = {impact: 4.5, x: .4, y: .5, zoom: 2, slow_before: .2, slow_after: .35, slow_rate: .35,
+    track: [{time: 4.2, x: .3, y: .5}, {time: 4.5, x: .4, y: .5}, {time: 4.9, x: .6, y: .5}]};
+  const [planned] = planClips([{start: 3.8, end: 5.3, catch_highlight: effect}]);
+  assert.equal(planned.sections[2].start, 4.3);
+  assert.equal(planned.sections[2].end, 4.85);
+  assert.equal(planned.sections[2].speed, .35);
+  assert.ok(catchFraming(effect, 4.7).x > catchFraming(effect, 4.5).x);
+  assert.equal(catchFraming(effect, 5.2).size, 1);
+});
 test('reordered and mixed-speed clips map output time to the correct source',() => {
   const plan = planClips([{start:90,end:92,speed:0.5},{start:10,end:16,speed:2},{start:0,end:1}]);
   assert.deepEqual(plan.map(c=>[c.outputStart,c.outputEnd]),[[0,4],[4,7],[7,8]]);

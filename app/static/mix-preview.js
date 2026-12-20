@@ -42,7 +42,12 @@
     module.exports = {planClips,locate,musicPosition,musicGain}; return;
   }
   function sectionAt(c,seconds) { return c.sections.find((s,i) => seconds<s.outputEnd || i===c.sections.length-1); }
-  const video = $('mix-video'), audio = $('mix-audio'), slider = $('mix-position');
+  const primary = $('mix-video'), audio = $('mix-audio'), slider = $('mix-position');
+  const secondary = document.createElement('video');
+  secondary.preload = 'auto'; secondary.playsInline = true;
+  secondary.className = 'mix-buffer'; secondary.hidden = true;
+  primary.after(secondary);
+  let video = primary, warm = null;
   const canvas = $('mix-crop'), context = canvas.getContext('2d');
   let plan = [], mix = null, track = null, key = '', active = false, changing = false;
   let position = 0, index = 0, controller = null, frame = 0, lastSync = 0;
@@ -55,8 +60,7 @@
       return;
     }
     const width = video.videoWidth, height = video.videoHeight;
-    const scale = Math.min(1, 960 / Math.max(width, height));
-    const outWidth = Math.round(width * scale), outHeight = Math.round(height * scale);
+    const outWidth = width, outHeight = height;
     if (canvas.width !== outWidth || canvas.height !== outHeight) {
       canvas.width = outWidth;
       canvas.height = outHeight;
@@ -73,7 +77,7 @@
   }
   function playingMessage() {
     const overlap = plan.some((clip, i) => i > 0 && clip.outputStart < plan[i - 1].outputEnd);
-    return `正在预览第 ${index + 1} / ${plan.length} 段${overlap ? '，已计入转场时长，转场效果见成片' : ''}`;
+    return `正在预览第 ${index + 1} / ${plan.length} 段${overlap ? ' · 完整转场见成片预览' : ''}`;
   }
   function controls() {
     const available = Boolean(project && clips.length && !busy);
@@ -83,6 +87,7 @@
   }
   function pause(message) {
     active = false; changing = false; controller?.abort(); controller = null;
+    warm?.controller.abort(); warm = null;
     cancelAnimationFrame(frame); video.pause(); audio.pause(); controls(); clock();
     if (message) $('mix-state').textContent = message;
   }
@@ -115,19 +120,58 @@
     await waitFor(media,'seeked',signal,() => !media.seeking);
     await waitFor(media,'canplay',signal,() => media.readyState >= 3);
   }
+  function loadSource(media, url) {
+    if (media.getAttribute('src') !== url) { media.src = url; media.load(); }
+  }
+  function preloadNext() {
+    warm?.controller.abort();
+    warm = null;
+    const next = plan[index+1];
+    if (!next) return;
+    const media = video===primary ? secondary : primary;
+    const target = locate(plan,plan[index].outputEnd);
+    const controller = new AbortController();
+    media.pause();
+    loadSource(media,sourceUrl(next));
+    const request = {media, target, controller, ready:false};
+    warm = request;
+    seek(media,target.source,controller.signal).then(()=>{request.ready=true;}).catch(()=>{});
+  }
+  function handoff() {
+    const next = warm;
+    if (!next?.ready || next.target.index!==index+1 || next.media.readyState<3) return false;
+    const outgoing = video;
+    video = next.media;
+    index = next.target.index;
+    position = next.target.position;
+    outgoing.pause();
+    video.playbackRate = sectionAt(plan[index],position).speed;
+    video.preservesPitch = true;
+    gains();
+    video.hidden = false;
+    outgoing.hidden = true;
+    drawCatch(plan[index]);
+    clock();
+    const current = controller;
+    video.play().catch(error=>{if(active&&controller===current) fail(error);});
+    $('mix-state').textContent = playingMessage();
+    preloadNext();
+    return true;
+  }
   function gains() {
     video.volume = (plan[index]?.gain ?? 1) * (mix.music_id ? mix.original_volume : 1);
     audio.volume = mix.music_id ? musicGain(position,total(),mix) : 0;
   }
   async function move(seconds, play) {
     controller?.abort(); controller = new AbortController();
+    warm?.controller.abort(); warm = null;
     const signal = controller.signal;
     changing = true; video.pause(); audio.pause();
     const target = locate(plan,seconds);
     if (!target) return;
     position = target.position; index = target.index; clock(); gains();
     const source = sourceUrl(plan[index]);
-    if (video.getAttribute('src') !== source) { video.src = source; video.load(); }
+    loadSource(video,source);
     video.playbackRate = sectionAt(plan[index],position).speed; video.preservesPitch = true;
     try {
       const seeks = [seek(video,target.source,signal)];
@@ -141,6 +185,7 @@
         if (signal.aborted) return;
         if (!active) { video.pause(); audio.pause(); return; }
         $('mix-state').textContent = playingMessage();
+        preloadNext();
         frame = requestAnimationFrame(tick);
       }
     } catch (error) { if (!signal.aborted) fail(error); }
@@ -157,6 +202,7 @@
     clock(); gains();
     if (video.currentTime >= c.end-0.01 || video.ended) {
       if (index === plan.length-1) { position = total(); pause('预览结束。可回到开头或调整设置后重播。'); }
+      else if (handoff()) frame = requestAnimationFrame(tick);
       else move(c.outputEnd,true);
       return;
     }
@@ -183,6 +229,7 @@
   // Both the filmstrip and the preview slider use this transport and its overlap rules.
   window.mixTransport = {
     locate,
+    get element() { return video; },
     plan: () => planClips(clips, transitionRows()),
     pause: () => pause('预览已暂停。'),
     get auditioning() { return audition; },
@@ -221,20 +268,25 @@
   $('mix-stop').onclick = () => { pause('已回到开头。'); position = 0; clock(); if (plan.length) move(0,false); };
   slider.addEventListener('input',() => { const target = Number(slider.value); pause('已定位，点击播放混剪继续。'); move(target,false); });
   // Pause BGM while video buffers; resume at the picture position after recovery.
-  video.addEventListener('waiting',() => {
-    if (active) { audio.pause(); if (!changing) $('mix-state').textContent = '画面缓冲中，配乐已同步暂停…'; }
+  for (const media of [primary,secondary]) {
+    media.addEventListener('waiting',() => {
+      if (media===video && active) { audio.pause(); if (!changing) $('mix-state').textContent = '画面缓冲中，配乐已同步暂停…'; }
+    });
+    media.addEventListener('playing',() => {
+      if (media!==video || !active || changing) return;
+      $('mix-state').textContent = playingMessage();
+      if (track && audio.paused) {
+        audio.currentTime = musicPosition(position,mix.start,track.duration);
+        const current = controller;
+        audio.play().catch(error => { if (active && controller === current) fail(error); });
+      }
+    });
+  }
+  for (const media of [primary,secondary,audio]) media.addEventListener('error',() => {
+    if (active && (media===video || media===audio)) fail(new Error('浏览器无法读取媒体'));
   });
-  video.addEventListener('playing',() => {
-    if (active && !changing) $('mix-state').textContent = playingMessage();
-    if (active && !changing && track) {
-      audio.currentTime = musicPosition(position,mix.start,track.duration);
-      const current = controller;
-      audio.play().catch(error => { if (active && controller === current) fail(error); });
-    }
-  });
-  for (const media of [video,audio]) media.addEventListener('error',() => { if (active) fail(new Error('浏览器无法读取媒体')); });
   // Stop competing players and edits without changing the original editor handlers.
-  for (const media of [$('video'),$('music-preview'),$('result')]) media.addEventListener('play',() => { if (active) pause('已切换到其他播放器，混剪预览暂停。'); });
+  for (const media of [$('video'),$('music-preview'),$('result'),$('quality-video')]) media.addEventListener('play',() => { if (active) pause('已切换到其他播放器，混剪预览暂停。'); });
   document.addEventListener('input',event => {
     if (event.target === slider) return;
     if (event.target.closest('#clips, #mix-fields') || event.target.id === 'music-select') reset('设置已变化，请重新播放混剪预览。');

@@ -75,6 +75,7 @@ def test_export_order_duration_and_errors(tmp_path, footage, request):
         assert job['status'] == 'completed', job
         response = client.get(f"/api/exports/{job['id']}")
         assert response.status_code == 200
+        assert 'filename="zhuying-highlight.mp4"' in response.headers['content-disposition']
         output = tmp_path / 'result.mp4'
         output.write_bytes(response.content)
         reader = imageio_ffmpeg.read_frames(str(output), pix_fmt='rgb24')
@@ -95,7 +96,7 @@ def test_cross_origin_write_rejected(tmp_path):
 
 
 def test_automatic_upload_with_no_players(tmp_path, footage, monkeypatch):
-    monkeypatch.setenv("PANJIAN_TURN_PLAN", "0")
+    monkeypatch.setenv("ZHUYING_TURN_PLAN", "0")
     with TestClient(create_app(tmp_path / 'data')) as client:
         with footage.open('rb') as stream:
             project = client.post('/api/projects?auto=true', files={'file': ('sample.mp4', stream)}).json()

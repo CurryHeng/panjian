@@ -44,8 +44,8 @@
 - edit-plan.json 升为 schema_version=4，保存 turns、事件来源、不确定区间、score_assumption、fast_break、retention、speed_plan、disc_evidence。
 - render-plan.json 升为 schema_version=2，时间映射及技术质检按真实分段时长计算。
 - 不主动重算旧项目；旧 schema2/3 计划仍是可读取的普通 JSON，旧 clips 无 speed_plan 默认整段原速/既有 speed。
-- `PANJIAN_TURN_PLAN=0`：完整返回旧滑窗、末尾十秒、选择性回溯路径；原 PANJIAN_START_BACKTRACK 开关仍有效。
-- `PANJIAN_SPEED_RAMP=0`：保留回合规则，停止生成默认分段速度。两个同时设0恢复旧选段+恒速。
+- `ZHUYING_TURN_PLAN=0`：完整返回旧滑窗、末尾十秒、选择性回溯路径；原 ZHUYING_START_BACKTRACK 开关仍有效。
+- `ZHUYING_SPEED_RAMP=0`：保留回合规则，停止生成默认分段速度。两个同时设0恢复旧选段+恒速。
   开关在生成新自动计划时读取；修改后重启服务，仅影响新自动任务，不修改历史项目或人工速度设置。
 
 ## 真实源素材开关对比

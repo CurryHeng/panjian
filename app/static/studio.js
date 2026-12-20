@@ -1,10 +1,10 @@
 // Controls are adapters for the same clip, transition and music fields used by export.
-function setupStudio({index,choose,inspect,workflow,showAssets,renderAudio}) {
+function setupStudio({index,choose,inspect,renderAudio,speedTime,updateSpeed}) {
   const icons={
     split:['分割','M9 4H4V20H9M15 4H20V20H15M12 2V22'],
     snapshot:['截取当前画面 PNG','M3 7H7L9 4H15L17 7H21V20H3ZM16 13A4 4 0 1 1 8 13A4 4 0 1 1 16 13'],
     erase:['删除选中片段','M3 6H21M9 6V3H15V6M6 6L7 21H17L18 6M10 10V17M14 10V17'],
-    'ai-marks':['显示或隐藏 AI 标记','M10 3Q10 12 2 13Q10 14 10 22Q11 14 19 13Q11 12 10 3ZM18 2V8M15 5H21'],
+    'ai-marks':['打开或关闭 AI 预选','M10 3Q10 12 2 13Q10 14 10 22Q11 14 19 13Q11 12 10 3ZM18 2V8M15 5H21'],
     bookmark:['标记起点，再次点击将区间加入成片','M6 3H18V21L12 16L6 21Z'],
     'insert-file':['添加视频到成片','M4 4H20V20H4ZM7 12H17M12 7V17'],
     'fit-track':['适应全轨','M3 5V19M21 5V19M6 12H18M9 9L6 12L9 15M15 9L18 12L15 15'],
@@ -23,22 +23,22 @@ function setupStudio({index,choose,inspect,workflow,showAssets,renderAudio}) {
     catch {notice('浏览器未允许全屏显示',true);}
   };
   $('snapshot').onclick=async()=>{
-    const media=!$('mix-view').hidden ? $('mix-video') : !$('output-view').hidden ? $('result') : $('video');
+    const media=!$('mix-view').hidden ? mixTransport.element : !$('quality-view').hidden ? $('quality-video') : $('video');
     media.pause();
-    if(media===$('mix-video')) mixTransport.pause();
+    if(media===mixTransport.element) mixTransport.pause();
     if(media.seeking) await new Promise(resolve=>{
       const done=()=>{clearTimeout(timer);media.removeEventListener('seeked',done);resolve();};
       const timer=setTimeout(done,2500);
       media.addEventListener('seeked',done);
     });
     if(media.seeking||media.readyState<2) return notice('请先定位到有效画面',true);
-    const frame=media===$('mix-video')&&!$('mix-crop').hidden ? $('mix-crop') : media;
+    const frame=media===mixTransport.element&&!$('mix-crop').hidden ? $('mix-crop') : media;
     const canvas=document.createElement('canvas');
     canvas.width=media.videoWidth;
     canvas.height=media.videoHeight;
     canvas.getContext('2d').drawImage(frame,0,0,canvas.width,canvas.height);
     const link=document.createElement('a');
-    link.download='盘见-'+media.currentTime.toFixed(3)+'s.png';
+    link.download='逐影-'+media.currentTime.toFixed(3)+'s.png';
     canvas.toBlob(blob=>{
       if(!blob) return notice('截取失败，请重新定位',true);
       link.href=URL.createObjectURL(blob);
@@ -81,7 +81,7 @@ function setupStudio({index,choose,inspect,workflow,showAssets,renderAudio}) {
       btn.textContent=name;
       btn.onclick=()=>{
         const input=document.querySelectorAll(speed?'#clips [data-key=speed]':'#clips .transition-control select')[i];
-        input.value=!speed&&value===row.recommended?'':value;
+        input.value=value;
         if(speed) input.dispatchEvent(new Event('input',{bubbles:true}));
         input.dispatchEvent(new Event('change',{bubbles:true}));
         choose(i,!speed);
@@ -89,32 +89,99 @@ function setupStudio({index,choose,inspect,workflow,showAssets,renderAudio}) {
       };
       presets.append(btn);
     }
+    if(speed && c) {
+      const segments=document.createElement('button');
+      segments.textContent='分段变速';
+      segments.disabled=busy;
+      segments.onclick=()=>{
+        document.querySelector('[data-tool=shot]').click();
+        $('speed-sections').scrollIntoView({block:'nearest'});
+      };
+      presets.append(segments);
+    }
+  }
+  function drawSpeed(){
+    const panel=$('speed-sections'), c=clips[index()];
+    panel.replaceChildren();
+    panel.hidden=!c;
+    if(!c) return;
+    const base=c.speed??1;
+    const current=c.catch_highlight?catchSpeedPlan(c):c.speed_plan;
+    const plan=current?.length?current:[{start:c.start,end:c.end,speed:1}];
+    const apply=sections=>{
+      if(busy) return;
+      if(c.catch_highlight) {
+        c.focus_highlight=c.catch_highlight;
+        delete c.catch_highlight;
+      }
+      c.speed_plan=sections.map(section=>({...section,source:'manual',reason:''}));
+      updateSpeed();
+    };
+    const split=document.createElement('button');
+    split.type='button';
+    split.textContent='在播放头处分段';
+    split.disabled=busy||plan.length>=64;
+    split.onclick=()=>{
+      const at=Math.round(speedTime()*1000)/1000;
+      const i=plan.findIndex(s=>at-s.start>=.05&&s.end-at>=.05);
+      if(i<0) return notice('请将播放头放在当前片段内部，距分段边界至少 0.05 秒。',true);
+      const section=plan[i];
+      apply([...plan.slice(0,i),{...section,end:at},{...section,start:at},...plan.slice(i+1)]);
+    };
+    const title=document.createElement('h3');
+    title.textContent='分段变速';
+    panel.append(title,split);
+    plan.forEach((section,i)=>{
+      const row=document.createElement('div'), label=document.createElement('label'), input=document.createElement('input');
+      input.type='number';
+      input.setAttribute('aria-label','速度段 '+(i+1)+' 的倍速');
+      input.min=.3*base;
+      input.max=2*base;
+      input.step='any';
+      input.value=Number((section.speed*base).toFixed(4));
+      input.disabled=busy;
+      input.onchange=()=>{
+        if(!input.checkValidity()||!Number.isFinite(input.valueAsNumber)) {
+          input.reportValidity();
+          input.value=Number((section.speed*base).toFixed(4));
+          return;
+        }
+        apply(plan.map((s,j)=>j===i?{...s,speed:Math.min(2,Math.max(.3,input.valueAsNumber/base))}:s));
+      };
+      label.append(section.start.toFixed(2)+'–'+section.end.toFixed(2)+' 秒',input,'×');
+      row.append(label);
+      if(i>0) {
+        const merge=document.createElement('button');
+        merge.type='button';
+        merge.textContent='并入前段';
+        merge.disabled=busy;
+        merge.onclick=()=>apply([...plan.slice(0,i-1),{...plan[i-1],end:section.end},...plan.slice(i+1)]);
+        row.append(merge);
+      }
+      panel.append(row);
+    });
   }
   function describe(){
-    const src=sourceOf(), picks=workflow.picks;
-    const ai=picks.filter(c=>c.origin==='ai');
+    const src=sourceOf();
     $('video-specs').replaceChildren();
     if(src) for(const [label,value] of [['素材',src.name],['分辨率',src.width+' × '+src.height],['时长',time(src.duration)],['文件大小',(src.bytes/1048576).toFixed(1)+' MB']]){
       const dt=document.createElement('dt'),dd=document.createElement('dd');
       dt.textContent=label;dd.textContent=value;
       $('video-specs').append(dt,dd);
     }
-    $('idea-summary').textContent=!src?'导入视频后，在原片轨查看 AI 标记。':
-      '按人物与运动强度筛选，保留动作前后画面。找到 '+ai.length+' 个候选，当前成片 '+clips.length+' 段。蓝点表示运动线索，动作类型需确认。';
+    $('idea-summary').textContent='';
     $('idea-list').replaceChildren();
-    for(const c of ai){
-      const item=(project?.sources??[project]).find(s=>(s?.source_id??s?.id)===c.asset_id);
-      if(!item)continue;
+    for(const [i,c] of clips.entries()){
+      if(!c.notes||!/(Agent 候选|人工补选)/.test(c.notes)) continue;
       const btn=document.createElement('button'),sub=document.createElement('small');
-      btn.textContent='运动候选 · '+actionLabel(c);
-      sub.textContent=item.name+' · '+time(c.source_in_ms/1000)+' – '+time(c.source_out_ms/1000);
-      const peak=c.focus?.impact_ms??c.hint_ms??c.peak_ms;
-      if(peak!=null)sub.textContent+=' · 关注点 '+time(peak/1000);
+      btn.textContent=c.title;
+      sub.textContent=c.notes;
       btn.append(sub);
-      btn.onclick=()=>{showAssets(false);workflow.openSource(item,c);};
+      btn.onclick=()=>choose(i);
       $('idea-list').append(btn);
     }
     if(!presets.hidden)drawPresets();
+    drawSpeed();
   }
   return describe;
 }

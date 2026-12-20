@@ -64,7 +64,7 @@ const EditorModel = (() => {
     const focus=clip.focus_highlight;
     if (!focus || (focus.impact>=clip.start && focus.impact<clip.end)) return false;
     delete clip.focus_highlight;
-    delete clip.speed_plan;
+    if (!clip.speed_plan?.some(section=>section.source==='manual')) delete clip.speed_plan;
     return true;
   }
   // Alignment is in original seconds. Only playback uses compact output seconds.

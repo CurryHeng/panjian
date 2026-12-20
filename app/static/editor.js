@@ -9,27 +9,22 @@
   let selected, currentProject = null, view, tool, position = 0, total = 0, ranges = [], gesture;
   let joining=false;
   let playing = false, lastRail, lastLibrary, plan = [];
+  let preselect=false, mediaFilter='all';
   const manual = new Set();
   const index = () => clips.findIndex(c => c.id === selected);
   let axis=EditorModel.sourceAxis([],[]), mark=null;
-  const pct = seconds => (axis.duration ? seconds / axis.duration * 100 : 0) + '%';
+  const displayDuration = () => axis.duration && (axis.duration + (preselect ? 0 : Math.max(1,axis.duration*.12)));
+  const pct = seconds => (displayDuration() ? seconds / displayDuration() * 100 : 0) + '%';
   const sources=()=>project?.sources ?? (project?[project]:[]);
-  const sourceTime=()=>axis.offset(sourceOf()??{}) + $('video').currentTime;
+  const sourceTime=()=>Math.min(axis.duration,axis.offset(sourceOf()??{}) + $('video').currentTime);
   const pointer=()=>{
-    if(view==='output') return projectTime($('result').currentTime);
-    if(view!=='mix'||!plan.length) return sourceTime();
-    return projectTime(position);
+    if(preselect && view==='source') return sourceTime();
+    if(preselect) return 0;
+    if(view==='quality') return Math.min(total,$('quality-video').currentTime);
+    return Math.min(total,position);
   };
-  function projectTime(t){
-    const at=transport.locate(plan,t);
-    return at ? axis.offset(plan[at.index])+at.source : 0;
-  }
-  function clipAt(t){
-    const hits=b=>b && t>=b.start && t<b.end;
-    return hits(axis.blocks[index()])?index():axis.blocks.findIndex(hits);
-  }
-
   function preview(name) {
+    if (preselect && name==='output') return;
     if (name !== 'source' && tool === 'mark') inspect('shot');
     if (view==='mix' && transport.auditioning && !busy) transport.seek(position);
     if (view === name) return;
@@ -40,6 +35,7 @@
       if ($('catch-focus').getAttribute('aria-pressed') === 'true') $('catch-focus').click();
     }
     if (view === 'output') $('result').pause();
+    if (view === 'quality') $('quality-video').pause();
     view = name;
     clock();
     $('source-name').hidden = name !== 'source';
@@ -79,8 +75,45 @@
     $('show-picks').setAttribute('aria-pressed',!open);
     sidebar.scrollTop = 0;
   }
-  $('show-picks').onclick = () => showAssets(false);
-  $('show-assets').onclick = $('more-assets').onclick = () => showAssets(true);
+  const pickDialog=$('preselect-dialog'), main=document.querySelector('main');
+  const mainHome=document.createComment('工作台位置');
+  main.before(mainHome);
+  function setPicks(open) {
+    if(preselect===open) return;
+    preselect=open;
+    mark=null;
+    document.body.classList.toggle('preselect',open);
+    if(open) {
+      pickDialog.append(main);
+      pickDialog.showModal();
+      if(!sidebar.classList.contains('expanded') && innerWidth<=960) $('toggle-assets').click();
+    } else {
+      mainHome.after(main);
+      pickDialog.close();
+    }
+    $('sequence-panel').setAttribute('aria-label',open?'预选时间轴':'成片时间轴');
+    ruler.setAttribute('aria-label',open?'预选播放头':'成片播放头');
+    for(const id of ['originals','ai-lane','manual-lane','pick-labels']) $(id).hidden=!open;
+    for(const id of ['shots','edit-labels','soundtrack','split','insert-file']) $(id).hidden=open;
+    scroll.scrollLeft=0;
+    lastRail=null;
+    showAssets(!open);
+    if(open) {
+      const first=workflow.included()[0];
+      if(first&&!workflow.included().includes(sourceOf())) switchSource(first.source_id??null);
+      inspect('mark');
+    } else preview(clips.length?'mix':'source');
+    refresh();
+  }
+  $('close-preselect').onclick=()=>setPicks(false);
+  pickDialog.addEventListener('cancel',event=>{event.preventDefault();setPicks(false);});
+  $('show-picks').onclick = () => {
+    setPicks(true);
+    showAssets(false);
+    if(innerWidth<=960&&!sidebar.classList.contains('expanded')) $('toggle-assets').click();
+  };
+  $('leave-picks').onclick = () => setPicks(false);
+  $('show-assets').onclick = () => {setPicks(false);showAssets(true);};
   function renderAudio(){
     const own=$('show-audio').getAttribute('aria-pressed')==='true';
     const tracks=own?musicTracks.filter(t=>t.id.startsWith('upload-')):musicTracks;
@@ -285,7 +318,7 @@
     highlight();
     if (ranges[i]) {
       preview('mix');
-      const x = rail.offsetWidth * axis.blocks[i].start / axis.duration;
+      const x = rail.offsetWidth * axis.blocks[i].start / displayDuration();
       if (x < scroll.scrollLeft || x >= scroll.scrollLeft + scroll.clientWidth) scroll.scrollLeft = x;
       transport.seek(at ?? (join ? Math.max(ranges[i][0],ranges[i][1]-0.5) : ranges[i][0]));
     }
@@ -302,18 +335,77 @@
   };
   for (const b of all('[data-view]')) b.onclick = () => {
     const name = b.dataset.view;
-    const t=pointer(),fromSource=view==='source';
+    const fromSource=view==='source';
     if (name === 'source') {
-      if(view==='mix'&&plan.length)seekOriginal(pointer());
+      const at=transport.locate(plan,position);
+      if(view==='mix'&&at&&!preselect) workflow.openSource(sourceOf(clips[at.index]),null,at.source);
       inspect('mark');
     }
     preview(name);
     if (name === 'mix' && !playing) {
-      const i=clipAt(t);
-      transport.seek(fromSource&&plan[i]?EditorModel.outputAt(plan,i,t-axis.offset(plan[i])):position);
+      if(!preselect&&fromSource) transport.seek(position);
     }
     if (name === 'output') inspect('download');
   };
+  const quality=$('quality-video');
+  let qualityKey;
+  const renderKey=()=>JSON.stringify([project?.id,clips,manualSelections(),readMix()]);
+  async function renderOutput(isPreview) {
+    const owner=project.id;
+    const current=renderKey();
+    if (isPreview && current===qualityKey && quality.getAttribute('src')) {
+      preview('quality');
+      return;
+    }
+    busy=true;
+    status();
+    let destination;
+    try {
+      if (!isPreview && window.showSaveFilePicker) {
+        destination=await window.showSaveFilePicker({suggestedName:safeDownloadName(),
+          types:[{description:'MP4 视频',accept:{'video/mp4':['.mp4']}}]});
+      } else if (!isPreview && !confirm('此浏览器会通过下载保存 MP4。继续导出？')) return;
+      const jobStatus=$('job');
+      jobStatus.textContent=isPreview?'正在渲染成片预览…':'正在导出集锦…';
+      jobStatus.hidden=false;
+      await save();
+      let job=await api('/api/projects/'+owner+'/exports'+(isPreview?'?preview=true':''),{method:'POST'});
+      while(['queued','running'].includes(job.status)) {
+        await new Promise(resolve=>setTimeout(resolve,800));
+        job=await api('/api/jobs/'+job.id);
+      }
+      if (job.status!=='completed') throw new Error(job.error||'视频渲染失败');
+      if (isPreview) {
+        quality.src=job.download_url;
+        qualityKey=renderKey();
+        preview('quality');
+        notice('高清预览已就绪');
+      } else if (destination) {
+        const response=await fetch(job.download_url);
+        if(!response.ok || !response.body) throw new Error('无法读取导出视频');
+        await response.body.pipeTo(await destination.createWritable());
+        notice('已保存到选定位置');
+      } else {
+        const link=document.createElement('a');
+        link.href=job.download_url;
+        link.download=safeDownloadName();
+        link.click();
+        notice('已交给浏览器下载');
+      }
+    } catch(error) {
+      if (error.name!=='AbortError') notice(error.message,true);
+    } finally {
+      $('job').textContent='';
+      busy=false;
+      status();
+    }
+  }
+  $('quality-preview').onclick=()=>{if(!busy&&clips.length) renderOutput(true);};
+  $('export').addEventListener('click',event=>{
+    event.stopImmediatePropagation();
+    if(!busy&&clips.length) renderOutput(false);
+  },true);
+  for (const event of ['timeupdate','seeked','play','pause']) quality.addEventListener(event,()=>{if(view==='quality') clock();});
   $('toggle-assets').onclick = () => {
     const open = document.querySelector('.library').classList.toggle('expanded');
     $('toggle-assets').setAttribute('aria-expanded',open);
@@ -345,12 +437,22 @@
   $('soundtrack').onclick = () => inspect('music');
   $('draft-indicator').onclick=()=>transport.seek(position);
   $('play-sequence').onclick = () => {
-    const t=pointer(),i=clipAt(t);
-    if(view==='source'&&plan[i])transport.seek(EditorModel.outputAt(plan,i,t-axis.offset(clips[i])));
+    if(preselect) {
+      preview('source');
+      const video=$('video');
+      if(video.paused){previewEnd=null;video.play().catch(err=>notice(err.message,true));}
+      else video.pause();
+      return;
+    }
+    if (view==='quality') {
+      if (quality.paused) quality.play().catch(err=>notice(err.message,true));
+      else quality.pause();
+      return;
+    }
     preview('mix');
     $('mix-play').click();
   };
-  $('mix-video').onclick = () => $('mix-play').click();
+  $('mix-video').parentElement.addEventListener('click',()=> $('mix-play').click());
 
   function thumbnail(img,s,at){
     const params=new URLSearchParams({at_ms:Math.round(at*1000)});
@@ -361,21 +463,22 @@
 
   function library() {
     const sources = project?.sources ?? (project ? [project] : []);
-    const key = JSON.stringify([project?.id,activeSource,busy,sources.map(s=>[s.source_id,s.status]),clips.map(c=>[c.id,c.title,c.source_id,c.start,c.end,origin(c)])]);
+    const tracks=musicTracks.filter(t=>t.id.startsWith('upload-'));
+    const key = JSON.stringify([project?.id,activeSource,busy,mediaFilter,sources.map(s=>[s.source_id,s.status]),tracks.map(t=>t.id)]);
     if (lastLibrary === key) return;
     lastLibrary = key;
-    $('asset-list').innerHTML = sources.map((s,i) => {
+    const items=sources.map((s,i)=>({s,i})).filter(({s})=>mediaFilter==='all'||mediaFilter===(s.kind??'video'));
+    $('asset-list').innerHTML = items.map(({s,i}) => {
       const label = time(s.duration);
-      const count = clips.filter(c => !project.sources || c.source_id === s.source_id).length;
       return `<div class="asset-row">
         <button data-asset="${i}" draggable="${!busy}" aria-pressed="${s===sourceOf()}" ${busy?'disabled':''}>
-          <img alt="" draggable="false"><span title="${escapeHtml(s.name)}">${number(i)}　${escapeHtml(s.name)}</span>
-          <small>${label} · 已用 ${count} 次</small>
+          <img alt="" draggable="false"><span title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</span>
+          <small>${s.kind==='image'?'图片':label}</small>
         </button>
         <button data-insert="${i}" aria-label="原片 ${i+1} 整段加入导轨" title="整段加入导轨" ${busy?'disabled':''}>＋</button>
       </div>`;
     }).join('');
-    sources.forEach((s,i) => {
+    items.forEach(({s,i}) => {
 
       const button = document.querySelector('[data-asset="'+i+'"]');
       thumbnail(button.querySelector('img'),s,Math.min(s.duration/2,1));
@@ -394,26 +497,47 @@
       };
       document.querySelector('[data-insert="'+i+'"]').onclick = () => addSources([s.source_id]);
     });
+    if (['all','audio'].includes(mediaFilter)) {
+      for(const track of tracks) {
+        const card=document.createElement('button');
+        card.className='audio-asset';
+        card.textContent=track.name;
+        card.title='用作配乐 · '+time(track.duration);
+        card.disabled=busy||!project;
+        card.onclick=()=>{
+          inspect('music');
+          $('music-select').value=track.id;
+          $('music-select').dispatchEvent(new Event('change',{bubbles:true}));
+        };
+        $('asset-list').append(card);
+      }
+    }
   }
+  for(const button of all('[data-asset-kind]')) button.onclick=()=>{
+    mediaFilter=button.dataset.assetKind;
+    for(const b of all('[data-asset-kind]')) b.setAttribute('aria-pressed',b===button);
+    library();
+  };
 
   function clock() {
     const t=pointer();
-    const i=view==='mix'?transport.locate(plan,position)?.index:clipAt(t);
+    const i=transport.locate(plan,t)?.index;
     const block=axis.blocks[i];
     $('split').disabled=busy||!total||!block||t<=block.start||t>=block.end;
     $('needle').hidden=!axis.duration;
     $('needle').style.left=pct(t);
     ruler.setAttribute('aria-valuenow', t.toFixed(3));
     $('cursor').textContent=time(t);
-    if ((playing||!$('video').paused||!$('result').paused) && !transport.auditioning && axis.duration) {
-      const x = rail.offsetWidth * t / axis.duration;
+    if ((playing||!$('video').paused||!$('quality-video').paused) && !transport.auditioning && axis.duration) {
+      const x = rail.offsetWidth * t / displayDuration();
       if (x > scroll.scrollLeft + scroll.clientWidth || x < scroll.scrollLeft) scroll.scrollLeft = Math.max(0,x-32);
     }
     if(mark){
       const band=$('marks').querySelector('.manual-mark');
-      if(band){
-        band.style.left=pct(Math.min(mark.at,t));
-        band.style.width=pct(Math.abs(t-mark.at));
+      if(band&&preselect){
+        const start=axis.offset(mark.source)+mark.at;
+        band.style.left=pct(Math.min(start,t));
+        band.style.width=pct(Math.abs(t-start));
       }
     }
   }
@@ -421,6 +545,15 @@
     $(id).addEventListener('timeupdate',clock);
     $(id).addEventListener('seeking',clock);
   }
+  function sourcePlayIcon() {
+    if(!preselect)return;
+    const active=view==='source'&&!$('video').paused;
+    $('play-sequence').querySelector('path').setAttribute('d',active?'M5 4H10V20H5ZM14 4H19V20H14Z':'M6 3L21 12L6 21Z');
+    const label=active?'暂停原片':'播放原片';
+    $('play-sequence').title=label;
+    $('play-sequence').setAttribute('aria-label',label);
+  }
+  for(const event of ['play','pause','ended']) $('video').addEventListener(event,sourcePlayIcon);
   $('mix-position').addEventListener('mixclock', e => {
     $('draft-indicator').hidden=!e.detail.audition;
     if (!e.detail.audition) position = e.detail.position;
@@ -428,7 +561,7 @@
       playing = e.detail.active;
       const label = playing ? '暂停混剪' : '播放混剪';
       const icon = playing ? 'M5 4H10V20H5ZM14 4H19V20H14Z' : 'M6 3L21 12L6 21Z';
-      for (const button of e.detail.audition ? [$('mix-play')] : [$('mix-play'), $('play-sequence')]) {
+      for (const button of e.detail.audition||preselect ? [$('mix-play')] : [$('mix-play'), $('play-sequence')]) {
         button.title = label;
         button.setAttribute('aria-label',label);
         button.querySelector('path').setAttribute('d',icon);
@@ -440,7 +573,7 @@
   function scale() {
     const width = scroll.clientWidth * Number($('zoom').value);
     rail.style.width = width+'px';
-    const span = axis.duration || 30;
+    const span = displayDuration() || 30;
     const step = [0.1,0.2,0.5,1,2,5,10,15,30,60,120,300,600,1200,3600].find(t=>t*width/span>=76) || span;
     const ticks = [];
     for (let i=0; i*step<span && i*step*width/span<width-54; i++) {
@@ -461,24 +594,26 @@
       filmstrip();
     },140);
     scale();
-    if (axis.duration) scroll.scrollLeft = rail.offsetWidth * pointer() / axis.duration - scroll.clientWidth/2;
+    if (axis.duration) scroll.scrollLeft = rail.offsetWidth * pointer() / displayDuration() - scroll.clientWidth/2;
   };
 
   function sequence() {
     const mix = readMix(), rows = project ? transitionRows() : [];
     const track = musicTracks.find(m=>m.id===mix.music_id);
     $('soundtrack').classList.toggle('filled',!!track);
-    const key = JSON.stringify([project?.id,sources().map(s=>[s.source_id,s.duration]),clips,rows],(k,v)=>k==='gain'?undefined:v);
+    const key = JSON.stringify([preselect,project?.id,workflow.included().map(s=>[s.source_id,s.duration]),clips,rows],
+      (k,v)=>k==='gain'?undefined:v);
     if (lastRail !== key) {
       lastRail = key;
       drawShots(rows);
     }
-    $('soundtrack').textContent = track ? track.name+' · '+Math.round(mix.music_volume*100)+'%' : '＋ 选择背景音乐';
+    $('soundtrack').textContent = track?.name??'';
+    $('soundtrack').style.width = track ? pct(total) : '';
+    $('soundtrack').setAttribute('aria-label',track?'配乐 '+track.name:'添加配乐');
   }
 
   function drawShots(rows) {
     ranges = []; plan=[];
-    axis=EditorModel.sourceAxis(sources(),clips);
     try {
       if (clips.every(c => validRange(c.start,c.end,c))) {
         plan = transport.plan();
@@ -486,23 +621,33 @@
       }
     } catch { /* Keep the numeric fields available for repairing invalid edits. */ }
     total = ranges.at(-1)?.[1] || 0;
+    axis=preselect ? EditorModel.sourceAxis(workflow.included(),[]) : {
+      tracks:[],duration:total,offset:()=>0,rows:1,
+      blocks:ranges.map(([start,end])=>({start,end,row:0}))
+    };
     ruler.setAttribute('aria-valuemax',axis.duration);
     $('zoom').disabled=!axis.duration;
     if(!axis.duration) $('zoom').value=1;
     scale();
     $('originals').innerHTML=axis.tracks.map(({start,end,source},i)=>
       `<button class="original" data-source="${i}" style="left:${pct(start)};width:${pct(end-start)}" title="${escapeHtml(source.name)}"><span class="frames"></span><b>${number(i)}　${escapeHtml(source.name)}</b></button>`).join('');
-    $('shots').innerHTML=ranges.map((_,i)=>{
+    $('shots').innerHTML=(preselect?[]:ranges).map((_,i)=>{
       const c=clips[i],b=axis.blocks[i];
       const grip=side=>c.catch_highlight?'':`<i data-edge="${side}"></i>`;
-      const info=number(i)+' · '+rangeLabel(c);
-      return `<button class="shot" data-shot="${i}" style="left:${pct(b.start)};width:${pct(b.end-b.start)};top:${100*b.row/axis.rows}%;height:${100/axis.rows}%" title="${info} · 双击放大">
-        <span class="frames"></span><span class="caption">${number(i)}</span>${grip('start')}${grip('end')}</button>`;
-    }).join('') || (clips.length?'请检查片段时间和速度':project?'拖入视频，或从 AI 选片生成草稿':'导入视频开始剪辑');
-    $('effects').innerHTML=ranges.map((_,i)=>{
-      const b=axis.blocks[i],c=clips[i];
-      const text=[c.focus_highlight||c.catch_highlight?'推进':'',c.speed_plan?.length?'分段变速':c.speed&&c.speed!==1?c.speed+'×':'',rows[i]?effectLabels[rows[i].effective]:''].filter(Boolean).join(' · ');
-      return text?`<button class="effect" data-${rows[i]?'join':'shot'}="${i}" title="${text}" style="left:${pct(b.start)};width:${pct(b.end-b.start)};top:${100*b.row/axis.rows}%;height:${100/axis.rows}%">${text}</button>`:'';
+      const title=c.title||sourceOf(c)?.name||number(i);
+      const text=c.focus_highlight||c.catch_highlight?' · 推进':'';
+      const sections=plan[i].sections, length=b.end-b.start;
+      const speeds=length>0 && (sections.length>1 || sections[0].speed!==1)
+        ? sections.filter(s=>s.outputEnd>b.start).map(s=>{
+          const start=Math.max(b.start,s.outputStart), rate=Number(s.speed.toFixed(2))+'×';
+          return `<span class="speed-span" style="left:${100*(start-b.start)/length}%;width:${100*(s.outputEnd-start)/length}%" title="${rate}">${rate}</span>`;
+        }).join('') : '';
+      return `<button class="shot" data-shot="${i}" style="left:${pct(b.start)};width:${pct(b.end-b.start)}" title="${escapeHtml(title)} · ${rangeLabel(c)}">
+        <span class="frames"></span>${speeds}<span class="caption">${escapeHtml(title)}${text}</span>${grip('start')}${grip('end')}</button>`;
+    }).join('') || (clips.length&&!ranges.length?'请检查片段时间和速度':'');
+    $('effects').innerHTML=(preselect?[]:rows).map((row,i)=>{
+      const b=axis.blocks[i], label=effectLabels[row.effective]+(row.duration?' '+row.duration.toFixed(2)+' 秒':'');
+      return b?`<button class="effect" data-join="${i}" title="${label}" aria-label="调整转场 · ${label}" style="left:${pct(b.end)}"><svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5L12 12L3 19ZM21 5L12 12L21 19Z"/></svg></button>`:'';
     }).join('');
     paintMarks();
     filmstrip();
@@ -578,28 +723,7 @@
   function paintMarks(){
     const layer=$('marks');
     layer.replaceChildren();
-    if($('ai-marks').getAttribute('aria-pressed')==='true'){
-      for(const c of workflow.picks.filter(c=>c.origin==='ai')){
-        const track=axis.tracks.find(t=>(t.source.source_id??t.source.id)===c.asset_id);
-        if(!track)continue;
-        const a=c.source_in_ms,b=c.source_out_ms;
-        const peak=c.focus?.impact_ms??c.hint_ms??c.peak_ms;
-        const frac=peak>=a&&peak<b?(peak-a)/(b-a):.5;
-        const btn=document.createElement('button');
-        btn.title='AI 标记 · '+actionLabel(c);
-        btn.title+=' '+time(a/1000)+' – '+time(b/1000);
-        btn.setAttribute('aria-label',btn.title);
-        btn.style.left=pct(track.start+a/1000);
-        btn.style.width=pct((b-a)/1000);
-        btn.style.setProperty('--peak',frac*100+'%');
-        btn.onclick=()=>{
-          if(busy)return;
-          showAssets(false);
-          workflow.openSource(track.source,c,(a+(b-a)*frac)/1000);
-        };
-        layer.append(btn);
-      }
-    }
+    drawPicks();
     if(mark){
       const band=document.createElement('span');
       band.className='manual-mark';
@@ -608,17 +732,52 @@
     $('bookmark').setAttribute('aria-pressed',!!mark);
     clock();
   }
-  $('ai-marks').onclick=()=>{
-    const button=$('ai-marks');
-    const enable=button.getAttribute('aria-pressed')!=='true'||!workflow.picks.some(c=>c.origin==='ai');
-    button.setAttribute('aria-pressed',enable);
-    if(enable&&!workflow.picks.some(c=>c.origin==='ai')) {
-      showAssets(false);
-      $('regenerate').click();
+  function drawPicks() {
+    if(!preselect)return;
+    for(const origin of ['ai','manual']){
+      const lane=$(origin+'-lane');
+      lane.replaceChildren();
+      const items=axis.tracks.flatMap(({source,start})=>workflow.picks
+        .filter(c=>c.origin===origin&&c.asset_id===(source.source_id??source.id))
+        .map(c=>({source,c,start:start+c.source_in_ms/1000,end:start+c.source_out_ms/1000})))
+        .sort((a,b)=>a.start-b.start);
+      const ends=[];
+      for(const item of items){
+        const row=ends.findIndex(end=>end<=item.start);
+        item.row=row<0?ends.length:row;
+        ends[item.row]=item.end;
+      }
+      items.forEach(({source,c,start,end,row},index)=>{
+        const button=document.createElement('button');
+        button.className='pick-block';
+        button.dataset.pick=c.id;
+        button.setAttribute('aria-pressed',workflow.active===c);
+        button.classList.toggle('unchecked',!c.checked);
+        button.style.left=pct(start);
+        button.style.width=pct(end-start);
+        button.style.top=100*row/ends.length+'%';
+        button.style.height=100/ends.length+'%';
+        button.textContent=(origin==='ai'?actionLabel(c):'人工')+' '+number(index);
+        button.title=button.textContent+' · '+time(c.source_in_ms/1000)+' – '+time(c.source_out_ms/1000);
+        for(const edge of ['start','end']){
+          const grip=document.createElement('i');
+          grip.dataset.pickEdge=edge;
+          button.append(grip);
+        }
+        button.onclick=()=>{
+          workflow.openSource(source,c,c.source_in_ms/1000);
+          const row=$('picks').querySelector('[data-candidate-id="'+CSS.escape(c.id)+'"]');
+          if(row) {
+            row.querySelector('button').focus({preventScroll:true});
+            row.scrollIntoView({block:'nearest'});
+          }
+        };
+        lane.append(button);
+      });
     }
-    paintMarks();
-  };
-  const seconds = x => Math.min(axis.duration,Math.max(0,(x-rail.getBoundingClientRect().left)/rail.offsetWidth*axis.duration));
+  }
+  $('ai-marks').onclick=()=>{if(preselect)setPicks(false);else $('show-picks').click();};
+  const seconds = x => Math.min(axis.duration,Math.max(0,(x-rail.getBoundingClientRect().left)/rail.offsetWidth*displayDuration()));
   function seekOriginal(t){
     const track=axis.tracks.find(a=>t<a.end)??axis.tracks.at(-1);
     if(!track || busy)return;
@@ -636,28 +795,43 @@
     const video=$('video');
     video.pause();
     video.playbackRate=1;
-    video.currentTime=Math.max(0,t-track.start);
+    const point=Math.min(track.source.duration,Math.max(0,t-track.start));
+    const request=previewRequest;
+    const seek=()=>{if(request===previewRequest){video.currentTime=point;clock();}};
+    if(video.readyState>=1) seek();
+    else video.addEventListener('loadedmetadata',seek,{once:true});
     clock();
   }
-  function scrub(t,original){
-    const i=clipAt(t);
-    if(original||i<0||!plan[i])return seekOriginal(t);
+  function scrub(t){
+    if(preselect) return seekOriginal(t);
+    if(!plan.length) return;
+    if(view==='quality' && quality.readyState>=1) {
+      quality.currentTime=Math.min(quality.duration,t);
+      return;
+    }
     preview('mix');
-    transport.seek(EditorModel.outputAt(plan,i,t-axis.offset(clips[i])));
+    transport.seek(Math.max(0,Math.min(total,t)));
   }
   $('bookmark').onclick=()=>{
-    const t=pointer();
+    const at=!preselect&&view!=='source'?transport.locate(plan,pointer()):null;
+    const source=at?sourceOf(clips[at.index]):sourceOf();
+    const t=at?.source??$('video').currentTime;
+    if(!source || (preselect&&!workflow.included().includes(source))) return;
     if(!mark){
-      seekOriginal(t);
-      mark={at:t,source:sourceOf()};
-      notice('已标记起点，移动指针后再次标记加入成片。Esc 取消');
+      mark={at:t,source};
+      notice(preselect?'起点已标记，再次标记加入人工轨。':'起点已标记，再次标记加入成片。');
     } else {
-      if(mark.source!==sourceOf()||t<axis.offset(mark.source)||t>axis.offset(mark.source)+mark.source.duration)
+      if(mark.source!==source)
         return notice('请选择同一原片内的区间，Esc 取消',true);
       if(Math.abs(t-mark.at)<.1)return notice('请移动指针，至少选择 0.1 秒',true);
+      const start=Math.min(t,mark.at),end=Math.min(source.duration,Math.max(t,mark.at));
+      if(preselect){
+        mark=null;
+        workflow.addManual(source,Math.round(start*1000),Math.min(Math.floor(source.duration*1000),Math.round(end*1000)));
+        return paintMarks();
+      }
       if(clips.length>=100)return notice('最多支持 100 段',true);
-      const start=Math.min(t,mark.at)-axis.offset(mark.source),end=start+Math.abs(t-mark.at);
-      const clip={id:crypto.randomUUID(),source_id:mark.source.source_id,start:+start.toFixed(3),end:Math.min(mark.source.duration,+end.toFixed(3)),title:'标记 '+number(clips.length),notes:'手动标记'};
+      const clip={id:crypto.randomUUID(),source_id:source.source_id,start:+start.toFixed(3),end,title:'标记 '+number(clips.length),notes:'手动标记'};
       clips.push(clip);
       notice('已加入成片');
       manual.add(clip.id);
@@ -670,6 +844,16 @@
   };
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape'&&mark){mark=null;paintMarks();}
+    if(e.key!=='Delete'||!preselect||busy||workflow.generating) return;
+    const target=e.target instanceof Element?e.target:null;
+    if(target?.closest('input:not([type=checkbox]),textarea,select,[contenteditable]')) return;
+    const id=target?.closest('[data-candidate-id]')?.dataset.candidateId ?? target?.closest('[data-pick]')?.dataset.pick;
+    const pick=id?workflow.picks.find(item=>item.id===id):workflow.active;
+    if(!pick) return;
+    e.preventDefault();
+    workflow.removePick(pick);
+    refresh();
+    $('close-preselect').focus({preventScroll:true});
   });
   function zoomTo(value){
     $('zoom').value=value;
@@ -681,11 +865,38 @@
     if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)||busy) return;
     e.preventDefault();
     const step=e.shiftKey?1:1/(axis.tracks.find(t=>pointer()<t.end)?.source.fps||30);
-    scrub(e.key==='Home'?0:e.key==='End'?axis.duration:pointer()+(e.key==='ArrowLeft'?-step:step),view==='source'||mark);
+    scrub(Math.max(0,Math.min(axis.duration,e.key==='Home'?0:e.key==='End'?axis.duration:pointer()+(e.key==='ArrowLeft'?-step:step))));
   };
+  $('erase').addEventListener('click',e=>{
+    if(!preselect)return;
+    e.stopImmediatePropagation();
+    workflow.removePick(workflow.active);
+    refresh();
+  },true);
   let lastTap;
   rail.onpointerdown = e => {
     if (!axis.duration || busy || gesture || e.button!==0 || !e.isPrimary) return;
+    if(preselect){
+      const block=e.target.closest('[data-pick]');
+      const edge=e.target.dataset.pickEdge;
+      const pick=workflow.picks.find(c=>c.id===block?.dataset.pick);
+      const at=seconds(e.clientX);
+        const track=axis.tracks.find(t=>pick?(t.source.source_id??t.source.id)===pick.asset_id:at<t.end)??axis.tracks.at(-1);
+      const make=!block&&e.target.closest('#manual-lane');
+      if((edge||make)&&!workflow.generating){
+        e.preventDefault();
+        const point=Math.round((at-track.start)*1000);
+        gesture={pointerId:e.pointerId,track,edge,pick,point,block,preselect:true,make:!!make};
+        rail.setPointerCapture(e.pointerId);
+      } else if(!block && e.target.closest('#ruler,#needle,#originals,#ai-lane,#manual-lane')){
+        e.preventDefault();
+        ruler.focus({preventScroll:true});
+        gesture={pointerId:e.pointerId};
+        rail.setPointerCapture(e.pointerId);
+        scrub(at);
+      }
+      return;
+    }
     const shot = e.target.closest('.shot');
     // The first click puts the playhead over the shot, so the next tap can hit either.
     if(lastTap && (shot||e.target.closest('#needle')) && e.timeStamp-lastTap.time<420 &&
@@ -696,13 +907,13 @@
       return;
     }
     lastTap=null;
-    if (!shot || mark) {
+    if (!shot) {
       if (!e.target.closest('#ruler,#needle,#originals,#shots')) return;
       ruler.focus({preventScroll:true});
       e.preventDefault();
       rail.setPointerCapture(e.pointerId);
-      gesture = {pointerId:e.pointerId,original:!!mark||!!e.target.closest('#originals')||view==='source'&&!e.target.closest('#shots')};
-      scrub(seconds(e.clientX),gesture.original);
+      gesture = {pointerId:e.pointerId};
+      scrub(seconds(e.clientX));
       return;
     }
     const i = Number(shot.dataset.shot);
@@ -712,21 +923,44 @@
   rail.onpointermove = e => {
     const g = gesture;
     if (!g || g.pointerId !== e.pointerId) return;
-    if (!g.shot) return scrub(seconds(e.clientX),g.original);
+    if(g.preselect){
+      const max=Math.floor(g.track.source.duration*1000);
+      const at=Math.max(0,Math.min(max,Math.round((seconds(e.clientX)-g.track.start)*1000)));
+      g.value=at;
+      if(g.make){
+        if(!g.block){
+          g.block=document.createElement('span');
+          g.block.className='pick-block drawing';
+          $('manual-lane').append(g.block);
+        }
+        g.block.style.left=pct(g.track.start+Math.min(at,g.point)/1000);
+        g.block.style.width=pct(Math.abs(at-g.point)/1000);
+      } else {
+        const a=g.edge==='start'?Math.min(g.pick.source_out_ms-1,at):g.pick.source_in_ms;
+        const b=g.edge==='end'?Math.max(g.pick.source_in_ms+1,at):g.pick.source_out_ms;
+        g.value=g.edge==='start'?a:b;
+        g.block.style.left=pct(g.track.start+a/1000);
+        g.block.style.width=pct((b-a)/1000);
+      }
+      return;
+    }
+    if (!g.shot) return scrub(seconds(e.clientX));
     const dx = e.clientX-g.x;
     if (!g.drag && Math.abs(dx)<5) return;
     g.drag = true;
     if (g.edge) {
-      const shift=dx*axis.duration/rail.offsetWidth;
-      g.value = trim({...g.clip,speed:1,speed_plan:null},g.edge,shift,sourceOf(g.clip).duration);
+      const shift=dx*displayDuration()/rail.offsetWidth;
+      g.value = trim(g.clip,g.edge,shift,sourceOf(g.clip).duration);
       const candidate = {...g.clip,[g.edge]:g.value};
       if (g.clip.speed_plan?.length) {
         const base = originalRamps.get(g.clip) || g.clip.speed_plan;
         g.ramp = resizeRamp(base,candidate.start,candidate.end);
         candidate.speed_plan = g.ramp;
       }
-      g.shot.style.left=pct(axis.offset(g.clip)+candidate.start);
-      g.shot.style.width=pct(candidate.end-candidate.start);
+      const block=axis.blocks[g.i];
+      const width=block.end-block.start+editedClipDuration(candidate)-editedClipDuration(g.clip);
+      g.shot.style.left=pct(g.edge==='start'?block.end-width:block.start);
+      g.shot.style.width=pct(Math.max(.02,width));
       g.shot.querySelector('.caption').textContent = '原片 '+time(g.value);
     } else {
       g.shot.style.transform = 'translateX('+dx+'px)';
@@ -741,6 +975,18 @@
     if (!gesture || gesture.pointerId !== e.pointerId) return;
     const g = gesture;
     gesture = null;
+    if(g.preselect){
+      if(e.type==='pointerup'&&g.value!==undefined){
+        if(g.make){
+          const limit=Math.floor(g.track.source.duration*1000);
+          const start=Math.max(0,Math.min(limit,Math.min(g.point,g.value)));
+          const end=Math.min(limit,Math.max(g.point,g.value));
+          workflow.addManual(g.track.source,start,end);
+        } else workflow.trimPick(g.pick,g.edge,g.value);
+      }
+      drawPicks();
+      return;
+    }
     if (!g.drag) {
       if(g.shot&&!g.edge&&e.type==='pointerup')lastTap={time:e.timeStamp,x:e.clientX,y:e.clientY,i:g.i};
       return;
@@ -770,9 +1016,9 @@
   rail.onpointerup = rail.onpointercancel = rail.onlostpointercapture = finish;
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-shot],[data-join]');
-    if (!b||mark)return;
+    if (!b||preselect)return;
     const i=Number(b.dataset.shot ?? b.dataset.join);
-    const target=b.matches('.shot')&&e.detail&&plan[i]?EditorModel.outputAt(plan,i,seconds(e.clientX)-axis.offset(clips[i])):null;
+    const target=b.matches('.shot')&&e.detail&&plan[i]?Math.max(ranges[i][0],Math.min(ranges[i][1]-.001,seconds(e.clientX))):null;
     choose(i,b.hasAttribute('data-join'),target);
 
   });
@@ -792,11 +1038,15 @@
       joining=false;
       selected = null;
       manual.clear();
-      showAssets(true);
+      if (preselect) setPicks(false);
+      else showAssets(true);
       preview('source');
       inspect('idea');
       mark=null;
       scroll.scrollLeft = 0;
+      qualityKey=null;
+      quality.removeAttribute('src');
+      quality.load();
     }
     if (index()<0) { selected=clips[0]?.id; joining=false; }
     if (!clips[index()+1]) joining=false;
@@ -805,28 +1055,37 @@
     if (!$('layout-loader').hidden) preview('source');
     const output = !$('result').hidden;
     document.querySelector('[data-view=output]').disabled = !output || busy;
-    document.querySelector('[data-view=mix]').disabled = !clips.length || busy;
+    document.querySelector('[data-view=mix]').disabled = preselect || !clips.length || busy;
+    $('quality-preview').disabled = preselect || !clips.length || busy;
+    if(view==='quality' && qualityKey!==renderKey()) preview(clips.length?'mix':'source');
     $('download-hint').hidden = output;
     updateMessages();
     $('upload-label').setAttribute('aria-disabled', $('file').disabled);
-    if ((!clips.length && view==='mix') || (!output && view==='output')) preview('source');
+    if ((!clips.length && view==='mix' && !transport.auditioning) || (!output && view==='output')) preview('source');
+    if(preselect && view==='source' && !workflow.included().includes(sourceOf())){
+      const first=workflow.included()[0];
+      if(first) switchSource(first.source_id??null);
+    }
     library();
     sequence();
     highlight();
-    $('play-sequence').disabled = !total || busy;
-    $('erase').disabled=busy||index()<0;
-    for(const id of ['snapshot','bookmark','ai-marks']) $(id).disabled=busy||!axis.duration;
+    $('play-sequence').disabled = busy || (preselect?!sourceOf():!total);
+    sourcePlayIcon();
+    $('erase').disabled=busy||(preselect?!workflow.active||workflow.generating:index()<0);
+    for(const id of ['snapshot','bookmark']) $(id).disabled=busy||!sourceOf();
+    $('ai-marks').disabled=busy||!sources().some(s=>s.kind!=='image');
+    $('ai-marks').setAttribute('aria-pressed',preselect);
     describe();
     clock();
     $('insert-file').disabled = !project || busy || clips.length >= 100;
   }
   $('split').onclick=()=>{
     if (!total || busy || clips.length>=100) return;
-    const t=pointer();
-    const target=view==='mix'?transport.locate(plan,position):{index:clipAt(t)};
+    const target=transport.locate(plan,pointer());
+    if(!target)return;
     const c=clips[target.index];
     if(!c)return;
-    const at=Math.round((t-axis.offset(c))*1000)/1000;
+    const at=Math.round(target.source*1000)/1000;
     if(c.catch_highlight||at-c.start<.1||c.end-at<.1) return notice('请避开片段边界，旧版高光需先移除推进慢放再分割。',true);
     const left={...c,end:at},right={...c,id:crypto.randomUUID(),start:at};
     for(const part of [left,right]){
@@ -838,15 +1097,31 @@
       const effect=manualTransitions.get(pairKey(c.id,next.id));
       if(effect)manualTransitions.set(pairKey(right.id,next.id),effect);
     }
-    manualTransitions.set(pairKey(left.id,right.id),'cut');
+    manualTransitions.set(pairKey(left.id,right.id),{override:'cut'});
     clips.splice(target.index,1,left,right);
     dirty=true;
     render();
     choose(target.index+1);
   };
-  const workflow=createWorkflow({inspect,preview,choose,showAssets,refresh,thumbnail});
-  const describe=setupStudio({index,choose,inspect,workflow,showAssets,renderAudio});
-  document.addEventListener('editor:picks',()=>{paintMarks();describe();});
+  const workflow=createWorkflow({inspect,preview,choose,showAssets,refresh,thumbnail,leavePicks:()=>setPicks(false)});
+  const describe=setupStudio({index,choose,inspect,renderAudio,
+    speedTime:()=>{
+      const target=transport.locate(plan,pointer());
+      return target?.index===index()?target.source:NaN;
+    },
+    updateSpeed:()=>{
+      const target=transport.locate(plan,pointer()), i=index();
+      originalRamps.delete(clips[i]);
+      dirty=true;
+      render();
+      if(target?.index===i && plan[i]) transport.seek(EditorModel.outputAt(plan,i,target.source));
+    }
+  });
+  document.addEventListener('editor:picks',()=>{
+    paintMarks();
+    describe();
+    if (preselect) $('erase').disabled=busy||!workflow.active||workflow.generating;
+  });
   // The save button can stay enabled over many edits. Listen for the actual
   // state update, including reorder, delete, numeric edits and transitions.
   document.addEventListener('editor:change', refresh);
