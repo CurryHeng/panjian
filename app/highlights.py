@@ -27,6 +27,31 @@ def detector():
     return ort.InferenceSession(str(model), options, providers=['CPUExecutionProvider'])
 
 
+def action_hint(before, current, after):
+    """Pose cues from adjacent detector samples, not verified disc contacts."""
+    def upright(group, x, scale):
+        nearby = [(left, top, right, bottom) for left, top, right, bottom in group
+                  if bottom-top >= 16 and right-left < .85*(bottom-top)
+                  and abs((left+right)/2-x) <= scale and .65*scale <= bottom-top <= 1.6*scale]
+        return min(nearby, key=lambda b: abs((b[0]+b[2])/2-x), default=None)
+
+    for left, top, right, bottom in current:
+        w, h, x = right-left, bottom-top, (left+right)/2
+        scale = max(w, h)
+        if scale < 18:
+            continue
+        prev = upright(before, x, scale)
+        if not prev:
+            continue
+        if w >= 1.3*h and abs(prev[3]-bottom) < .4*w and top-prev[1] > .25*w:
+            return 'layout'
+        following = upright(after, x, scale)
+        if following and w < .85*h and all(
+                .16*h < b[3]-bottom < .65*h and b[1]-top > .1*h for b in (prev, following)):
+            return 'sky'
+    return None
+
+
 def frame_scores(source, disc_observations=None):
     network = detector()
     mean = np.array([103.53, 116.28, 123.675], dtype=np.float32)
@@ -36,6 +61,7 @@ def frame_scores(source, disc_observations=None):
                '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-']
     previous = None
     previous_boxes = []
+    prior_boxes = []
     scores = []
     size = 416 * 416 * 3
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
@@ -52,7 +78,11 @@ def frame_scores(source, disc_observations=None):
                 boxes = player_boxes(outputs)
                 gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
                 movement = 0 if previous is None else motion_score(previous, gray, previous_boxes, boxes)
-                previous, previous_boxes = gray, boxes
+                if disc_observations is not None and prior_boxes:
+                    hint = action_hint(prior_boxes, previous_boxes, boxes)
+                    if hint:
+                        disc_observations[-2]['pose_hint'] = hint
+                prior_boxes, previous, previous_boxes = previous_boxes, gray, boxes
                 scores.append((person, movement, person * (0.25 + min(movement / 30, 1))))
         finally:
             process.stdout.close()
@@ -80,6 +110,8 @@ def build_plan(source, duration):
         events=proxy_events(frames,duration)
         turns=split_turns(events,duration,uncertain)
         plan=plan_from_turns(turns,duration,frames,speed_ramp=os.environ.get('PANJIAN_SPEED_RAMP','1')!='0')
+        plan['pose_hints'] = [{'time': o['time'], 'kind': o.pop('pose_hint')}
+                              for o in observations if 'pose_hint' in o]
         from app.evaluation import fingerprint
         plan['source_sha256']=fingerprint(source)
         plan['disc_evidence']=dict(source='detected',class_index=29,threshold=0.35,sampled_frames=len(observations),

@@ -73,8 +73,21 @@ def search(project, directory, request):
             if action != 'unknown' and action not in request.actions:
                 continue
             key = uuid.uuid5(uuid.NAMESPACE_URL, f'{sid}/{start}/{end}').hex
-            result.append(dict(id=key, asset_id=sid, source_in_ms=start, source_out_ms=end,
-                               origin='ai', action=action))
+            row = dict(id=key, asset_id=sid, source_in_ms=start, source_out_ms=end,
+                       origin='ai', action=action)
+            peak = clip.get('motion_peak', {})
+            if peak.get('source') != 'assumed' and peak.get('time') is not None:
+                at = round(peak['time'] * 1000)
+                if start <= at < end:
+                    row['peak_ms'] = at
+            hints = [h for h in plan.get('pose_hints', []) if h['kind'] in request.actions
+                     and start <= round(h['time'] * 1000) < end]
+            if hints:
+                anchor = row.get('peak_ms', (start + end) / 2)
+                nearest = min(hints, key=lambda h: abs(h['time'] * 1000 - anchor))
+                row['hint_ms'] = round(nearest['time'] * 1000)
+                row['action_hint'] = nearest['kind']
+            result.append(row)
     return dict(project_id=project['id'], candidates=result, mode='local_motion')
 
 

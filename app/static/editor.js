@@ -11,7 +11,23 @@
   let playing = false, lastRail, lastLibrary, plan = [];
   const manual = new Set();
   const index = () => clips.findIndex(c => c.id === selected);
-  const pct = seconds => (total ? seconds / total * 100 : 0) + '%';
+  let axis=EditorModel.sourceAxis([],[]), mark=null;
+  const pct = seconds => (axis.duration ? seconds / axis.duration * 100 : 0) + '%';
+  const sources=()=>project?.sources ?? (project?[project]:[]);
+  const sourceTime=()=>axis.offset(sourceOf()??{}) + $('video').currentTime;
+  const pointer=()=>{
+    if(view==='output') return projectTime($('result').currentTime);
+    if(view!=='mix'||!plan.length) return sourceTime();
+    return projectTime(position);
+  };
+  function projectTime(t){
+    const at=transport.locate(plan,t);
+    return at ? axis.offset(plan[at.index])+at.source : 0;
+  }
+  function clipAt(t){
+    const hits=b=>b && t>=b.start && t<b.end;
+    return hits(axis.blocks[index()])?index():axis.blocks.findIndex(hits);
+  }
 
   function preview(name) {
     if (name !== 'source' && tool === 'mark') inspect('shot');
@@ -25,6 +41,7 @@
     }
     if (view === 'output') $('result').pause();
     view = name;
+    clock();
     $('source-name').hidden = name !== 'source';
     updateMessages();
     for (const b of all('[data-view]')) {
@@ -51,6 +68,8 @@
   const sourceNumber = c => number(project.sources ? project.sources.indexOf(sourceOf(c)) : 0);
   const rangeLabel = c => validRange(c.start,c.end,c) ? time(c.start)+' – '+time(c.end) : '请修正起止时间';
   function showAssets(open) {
+    $('presets').hidden=true;
+    for(const id of ['show-music','show-speed','show-cuts']) $(id).setAttribute('aria-pressed',false);
     $('audio-panel').hidden=true;
     $('show-audio').setAttribute('aria-pressed',false);
     $('asset-panel').hidden = !open;
@@ -62,15 +81,10 @@
   }
   $('show-picks').onclick = () => showAssets(false);
   $('show-assets').onclick = $('more-assets').onclick = () => showAssets(true);
-  $('show-audio').onclick=()=>{
-    $('asset-panel').hidden=$('picked-panel').hidden=true;
-    $('audio-panel').hidden=false;
-    for(const b of all('.library-tabs button')) b.setAttribute('aria-pressed',b.id==='show-audio');
-    inspect('music');
-    renderAudio();
-  };
   function renderAudio(){
-    $('audio-list').replaceChildren(...musicTracks.map(track=>{
+    const own=$('show-audio').getAttribute('aria-pressed')==='true';
+    const tracks=own?musicTracks.filter(t=>t.id.startsWith('upload-')):musicTracks;
+    $('audio-list').replaceChildren(...tracks.map(track=>{
       const b=document.createElement('button');
       b.textContent=track.name+' · '+time(track.duration);
       b.disabled=!project||busy;
@@ -81,6 +95,7 @@
       };
       return b;
     }));
+    if(!tracks.length)$('audio-list').textContent=own?'导入音频后可试听并设为配乐':'暂无配乐，请在音频页导入';
   };
   $('upload-audio').onclick=()=>$('music-file').click();
   function collapseLibrary() {
@@ -99,7 +114,7 @@
     showAssets(true);
     if (innerWidth<=960 && !sourceOf() && !sidebar.classList.contains('expanded')) $('toggle-assets').click();
     if (!clips.length) {
-      if (sourceOf()) inspect('mark');
+      if (sourceOf()) inspect('idea');
       return;
     }
     collapseLibrary();
@@ -146,10 +161,14 @@
   let draggedSource;
   function insertionIndex(x) {
     const t = seconds(x);
-    const at = ranges.findIndex(([a,b]) => t < (a+b)/2);
+    const at = axis.blocks.findIndex(b => t < (b.start+b.end)/2);
     return at < 0 ? clips.length : at;
   }
   const shots = $('shots');
+  $('originals').onclick=e=>{
+    const original=e.target.closest('[data-source]');
+    if(original&&!e.detail)seekOriginal(axis.tracks[original.dataset.source].start);
+  };
   shots.ondragover = e => {
     if (draggedSource === undefined || busy) return;
     e.preventDefault();
@@ -242,6 +261,14 @@
       }
       if (clips[j+1]?.speed_plan?.length) el.querySelector('[data-action=merge]').disabled = true;
     });
+    for(const el of all('.clip:not([data-folded])')){
+      el.dataset.folded='1';
+      const more=document.createElement('details');
+      more.innerHTML='<summary>备注与更多操作</summary>';
+      more.append(...el.querySelectorAll('textarea,.clip-actions'));
+      el.append(more);
+    }
+    if(!$('presets').hidden) describe();
     for (const b of all('[data-shot]')) b.setAttribute('aria-pressed', Number(b.dataset.shot) === i);
     $('shot-title').textContent = joining ? '转场属性' : c ? '片段属性' : '尚未选中片段';
     $('reason').textContent = joining ? '' : c ? [origin(c), c.speed_plan?.length ? '裁剪后保留选区内的变速。' : ''].filter(Boolean).join(' · ')
@@ -249,7 +276,7 @@
     if (!c && $('clips').childElementCount) $('clips').replaceChildren();
   }
 
-  function choose(i, join = false) {
+  function choose(i, join = false, at = null) {
     if (!clips[i] || busy) return;
     collapseLibrary();
     joining = join;
@@ -258,9 +285,9 @@
     highlight();
     if (ranges[i]) {
       preview('mix');
-      const x = rail.offsetWidth * ranges[i][0] / total;
+      const x = rail.offsetWidth * axis.blocks[i].start / axis.duration;
       if (x < scroll.scrollLeft || x >= scroll.scrollLeft + scroll.clientWidth) scroll.scrollLeft = x;
-      transport.seek(join ? Math.max(ranges[i][0],ranges[i][1]-0.5) : ranges[i][0]);
+      transport.seek(at ?? (join ? Math.max(ranges[i][0],ranges[i][1]-0.5) : ranges[i][0]));
     }
     if (join) {
       const menu = document.querySelector('.transition-control:not([hidden]) select');
@@ -275,9 +302,16 @@
   };
   for (const b of all('[data-view]')) b.onclick = () => {
     const name = b.dataset.view;
-    if (name === 'source') inspect('mark');
+    const t=pointer(),fromSource=view==='source';
+    if (name === 'source') {
+      if(view==='mix'&&plan.length)seekOriginal(pointer());
+      inspect('mark');
+    }
     preview(name);
-    if (name === 'mix' && !playing) transport.seek(position);
+    if (name === 'mix' && !playing) {
+      const i=clipAt(t);
+      transport.seek(fromSource&&plan[i]?EditorModel.outputAt(plan,i,t-axis.offset(plan[i])):position);
+    }
     if (name === 'output') inspect('download');
   };
   $('toggle-assets').onclick = () => {
@@ -305,12 +339,17 @@
       manual.add(selected);
       refresh();
       choose(clips.length-1);
-      scroll.scrollLeft = scroll.scrollWidth;
+
     });
   }
   $('soundtrack').onclick = () => inspect('music');
   $('draft-indicator').onclick=()=>transport.seek(position);
-  $('play-sequence').onclick = () => { preview('mix'); $('mix-play').click(); };
+  $('play-sequence').onclick = () => {
+    const t=pointer(),i=clipAt(t);
+    if(view==='source'&&plan[i])transport.seek(EditorModel.outputAt(plan,i,t-axis.offset(clips[i])));
+    preview('mix');
+    $('mix-play').click();
+  };
   $('mix-video').onclick = () => $('mix-play').click();
 
   function thumbnail(img,s,at){
@@ -358,14 +397,29 @@
   }
 
   function clock() {
-    $('split').disabled=busy||!total||!position||position>=total;
-    $('needle').style.left = pct(position);
-    ruler.setAttribute('aria-valuenow', position.toFixed(2));
-    $('cursor').textContent = time(position);
-    if (playing && !transport.auditioning && total) {
-      const x = rail.offsetWidth * position / total;
+    const t=pointer();
+    const i=view==='mix'?transport.locate(plan,position)?.index:clipAt(t);
+    const block=axis.blocks[i];
+    $('split').disabled=busy||!total||!block||t<=block.start||t>=block.end;
+    $('needle').hidden=!axis.duration;
+    $('needle').style.left=pct(t);
+    ruler.setAttribute('aria-valuenow', t.toFixed(3));
+    $('cursor').textContent=time(t);
+    if ((playing||!$('video').paused||!$('result').paused) && !transport.auditioning && axis.duration) {
+      const x = rail.offsetWidth * t / axis.duration;
       if (x > scroll.scrollLeft + scroll.clientWidth || x < scroll.scrollLeft) scroll.scrollLeft = Math.max(0,x-32);
     }
+    if(mark){
+      const band=$('marks').querySelector('.manual-mark');
+      if(band){
+        band.style.left=pct(Math.min(mark.at,t));
+        band.style.width=pct(Math.abs(t-mark.at));
+      }
+    }
+  }
+  for(const id of ['video','result']){
+    $(id).addEventListener('timeupdate',clock);
+    $(id).addEventListener('seeking',clock);
   }
   $('mix-position').addEventListener('mixclock', e => {
     $('draft-indicator').hidden=!e.detail.audition;
@@ -384,9 +438,9 @@
   });
 
   function scale() {
-    const width = Math.max(scroll.clientWidth, Math.min(total*12,ranges.length*104)) * Number($('zoom').value);
+    const width = scroll.clientWidth * Number($('zoom').value);
     rail.style.width = width+'px';
-    const span = total || 30;
+    const span = axis.duration || 30;
     const step = [0.1,0.2,0.5,1,2,5,10,15,30,60,120,300,600,1200,3600].find(t=>t*width/span>=76) || span;
     const ticks = [];
     for (let i=0; i*step<span && i*step*width/span<width-54; i++) {
@@ -398,25 +452,33 @@
     clock();
   }
   new ResizeObserver(scale).observe(scroll);
+  let zoomTimer;
   $('zoom').oninput = () => {
+    clearTimeout(zoomTimer);
+    zoomTimer=setTimeout(()=>{
+      for(const el of all('.frames')) el.replaceWith(el.cloneNode(false));
+      for(const el of all('.frames')) delete el.dataset.ready;
+      filmstrip();
+    },140);
     scale();
-    if (total) scroll.scrollLeft = rail.offsetWidth * position / total - scroll.clientWidth/2;
+    if (axis.duration) scroll.scrollLeft = rail.offsetWidth * pointer() / axis.duration - scroll.clientWidth/2;
   };
 
   function sequence() {
     const mix = readMix(), rows = project ? transitionRows() : [];
     const track = musicTracks.find(m=>m.id===mix.music_id);
     $('soundtrack').classList.toggle('filled',!!track);
-    const key = JSON.stringify([project?.id,clips,rows],(k,v)=>k==='gain'?undefined:v);
+    const key = JSON.stringify([project?.id,sources().map(s=>[s.source_id,s.duration]),clips,rows],(k,v)=>k==='gain'?undefined:v);
     if (lastRail !== key) {
       lastRail = key;
       drawShots(rows);
     }
-    $('soundtrack').textContent = track ? `${track.name}　·　起点 ${mix.start}s　·　淡入 ${mix.fade_in}s / 淡出 ${mix.fade_out}s${mix.start+total>track.duration?'　·　循环':''}` : '＋ 选择背景音乐';
+    $('soundtrack').textContent = track ? track.name+' · '+Math.round(mix.music_volume*100)+'%' : '＋ 选择背景音乐';
   }
 
   function drawShots(rows) {
-    ranges = [];
+    ranges = []; plan=[];
+    axis=EditorModel.sourceAxis(sources(),clips);
     try {
       if (clips.every(c => validRange(c.start,c.end,c))) {
         plan = transport.plan();
@@ -424,22 +486,25 @@
       }
     } catch { /* Keep the numeric fields available for repairing invalid edits. */ }
     total = ranges.at(-1)?.[1] || 0;
-    ruler.setAttribute('aria-valuemax',total.toFixed(2));
-    $('needle').hidden = !total;
-    $('zoom').disabled = !total;
-    if (!total) $('zoom').value = 1;
+    ruler.setAttribute('aria-valuemax',axis.duration);
+    $('zoom').disabled=!axis.duration;
+    if(!axis.duration) $('zoom').value=1;
     scale();
-    $('shots').innerHTML = ranges.map(([start,end],i) => {
-      const c = clips[i], label = c.title || '未命名片段';
-      const speed = c.catch_highlight || c.focus_highlight ? '推进慢放' : c.speed_plan?.length ? '分段变速' : (c.speed||1)+'×';
-      const source = '原片 '+sourceNumber(c);
-      const info = `${source} · ${rangeLabel(c)} · ${(end-start).toFixed(1)}s · ${speed}`;
-      const grip = side => c.catch_highlight ? '' : `<i data-edge="${side}"></i>`;
-      const join = rows[i] ? `<button class="join" data-effect="${rows[i].effective}" data-join="${i}" style="left:${pct(end)}" title="转场 · ${effectLabels[rows[i].effective]}" aria-label="设置片段 ${i+1} 的转场"><svg viewBox="0 0 24 24"><path d="M3 5L21 19V5L3 19Z"/></svg></button>` : '';
-      return `<button class="shot" data-shot="${i}" style="left:${pct(start)};width:${pct(end-start)}" title="${escapeHtml(label)} · ${info}">
-        <span class="frames"></span><span class="caption"><b>${number(i)}</b> ${info}　${escapeHtml(label)}</span>
-        ${grip('start')}${grip('end')}</button>${join}`;
-    }).join('') || (clips.length ? '请检查片段的起止时间和速度' : project ? '拖入项目素材，或从 AI 待选片段生成剪辑草稿' : '从左侧导入素材，拖到这里开始剪辑');
+    $('originals').innerHTML=axis.tracks.map(({start,end,source},i)=>
+      `<button class="original" data-source="${i}" style="left:${pct(start)};width:${pct(end-start)}" title="${escapeHtml(source.name)}"><span class="frames"></span><b>${number(i)}　${escapeHtml(source.name)}</b></button>`).join('');
+    $('shots').innerHTML=ranges.map((_,i)=>{
+      const c=clips[i],b=axis.blocks[i];
+      const grip=side=>c.catch_highlight?'':`<i data-edge="${side}"></i>`;
+      const info=number(i)+' · '+rangeLabel(c);
+      return `<button class="shot" data-shot="${i}" style="left:${pct(b.start)};width:${pct(b.end-b.start)};top:${100*b.row/axis.rows}%;height:${100/axis.rows}%" title="${info} · 双击放大">
+        <span class="frames"></span><span class="caption">${number(i)}</span>${grip('start')}${grip('end')}</button>`;
+    }).join('') || (clips.length?'请检查片段时间和速度':project?'拖入视频，或从 AI 选片生成草稿':'导入视频开始剪辑');
+    $('effects').innerHTML=ranges.map((_,i)=>{
+      const b=axis.blocks[i],c=clips[i];
+      const text=[c.focus_highlight||c.catch_highlight?'推进':'',c.speed_plan?.length?'分段变速':c.speed&&c.speed!==1?c.speed+'×':'',rows[i]?effectLabels[rows[i].effective]:''].filter(Boolean).join(' · ');
+      return text?`<button class="effect" data-${rows[i]?'join':'shot'}="${i}" title="${text}" style="left:${pct(b.start)};width:${pct(b.end-b.start)};top:${100*b.row/axis.rows}%;height:${100/axis.rows}%">${text}</button>`:'';
+    }).join('');
+    paintMarks();
     filmstrip();
   }
 
@@ -482,13 +547,15 @@
           return box.right > 0 && box.left < innerWidth;
         });
         if (!slots.length) break;
-        const slot = slots[0], c = clips[slot.parentNode.dataset.shot];
+        const slot = slots[0], data=slot.parentNode.dataset;
+        const original=axis.tracks[data.source];
+        const c=original?.source ?? clips[data.shot];
         if (!c) break;
         const url = sourceUrl(c);
-        const count = Math.min(20,Math.max(1,Math.round(slot.clientWidth/100)));
+        const count = Math.min(30,Math.max(1,Math.round(slot.clientWidth/96)));
         for (let i=0; i<count && slot.isConnected; i++) {
-          const [start,end] = ranges[slot.parentNode.dataset.shot];
-          const at = transport.locate(plan, start + (end-start)*(i+0.5)/count).source;
+          const fraction=(i+0.5)/count;
+          const at=original?c.duration*fraction:c.start+(c.end-c.start)*fraction;
           const key = url+'@'+at.toFixed(2);
           if (!cache.has(key)) {
             const frame = await capture(url,at);
@@ -508,27 +575,134 @@
   }
   scroll.addEventListener('scroll',filmstrip);
 
-  const seconds = x => Math.min(total, Math.max(0,(x-rail.getBoundingClientRect().left)/rail.offsetWidth*total));
-  function scrub(x) {
-    preview('mix');
-    transport.seek(seconds(x));
+  function paintMarks(){
+    const layer=$('marks');
+    layer.replaceChildren();
+    if($('ai-marks').getAttribute('aria-pressed')==='true'){
+      for(const c of workflow.picks.filter(c=>c.origin==='ai')){
+        const track=axis.tracks.find(t=>(t.source.source_id??t.source.id)===c.asset_id);
+        if(!track)continue;
+        const a=c.source_in_ms,b=c.source_out_ms;
+        const peak=c.focus?.impact_ms??c.hint_ms??c.peak_ms;
+        const frac=peak>=a&&peak<b?(peak-a)/(b-a):.5;
+        const btn=document.createElement('button');
+        btn.title='AI 标记 · '+actionLabel(c);
+        btn.title+=' '+time(a/1000)+' – '+time(b/1000);
+        btn.setAttribute('aria-label',btn.title);
+        btn.style.left=pct(track.start+a/1000);
+        btn.style.width=pct((b-a)/1000);
+        btn.style.setProperty('--peak',frac*100+'%');
+        btn.onclick=()=>{
+          if(busy)return;
+          showAssets(false);
+          workflow.openSource(track.source,c,(a+(b-a)*frac)/1000);
+        };
+        layer.append(btn);
+      }
+    }
+    if(mark){
+      const band=document.createElement('span');
+      band.className='manual-mark';
+      layer.append(band);
+    }
+    $('bookmark').setAttribute('aria-pressed',!!mark);
+    clock();
   }
-  ruler.onkeydown = e => {
-    if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
-    e.preventDefault();
-    preview('mix');
-    transport.seek(e.key === 'Home' ? 0 : e.key === 'End' ? total : position + (e.key === 'ArrowLeft' ? -1 : 1));
+  $('ai-marks').onclick=()=>{
+    const button=$('ai-marks');
+    const enable=button.getAttribute('aria-pressed')!=='true'||!workflow.picks.some(c=>c.origin==='ai');
+    button.setAttribute('aria-pressed',enable);
+    if(enable&&!workflow.picks.some(c=>c.origin==='ai')) {
+      showAssets(false);
+      $('regenerate').click();
+    }
+    paintMarks();
   };
+  const seconds = x => Math.min(axis.duration,Math.max(0,(x-rail.getBoundingClientRect().left)/rail.offsetWidth*axis.duration));
+  function seekOriginal(t){
+    const track=axis.tracks.find(a=>t<a.end)??axis.tracks.at(-1);
+    if(!track || busy)return;
+    preview('source');
+    $('result').pause();
+    const id=track.source.source_id??null;
+    if(id!==activeSource){
+      switchSource(id);
+      workflow.syncProject();
+      library();
+      describe();
+    }
+    previewRequest++;
+    previewEnd=null;
+    const video=$('video');
+    video.pause();
+    video.playbackRate=1;
+    video.currentTime=Math.max(0,t-track.start);
+    clock();
+  }
+  function scrub(t,original){
+    const i=clipAt(t);
+    if(original||i<0||!plan[i])return seekOriginal(t);
+    preview('mix');
+    transport.seek(EditorModel.outputAt(plan,i,t-axis.offset(clips[i])));
+  }
+  $('bookmark').onclick=()=>{
+    const t=pointer();
+    if(!mark){
+      seekOriginal(t);
+      mark={at:t,source:sourceOf()};
+      notice('已标记起点，移动指针后再次标记加入成片。Esc 取消');
+    } else {
+      if(mark.source!==sourceOf()||t<axis.offset(mark.source)||t>axis.offset(mark.source)+mark.source.duration)
+        return notice('请选择同一原片内的区间，Esc 取消',true);
+      if(Math.abs(t-mark.at)<.1)return notice('请移动指针，至少选择 0.1 秒',true);
+      if(clips.length>=100)return notice('最多支持 100 段',true);
+      const start=Math.min(t,mark.at)-axis.offset(mark.source),end=start+Math.abs(t-mark.at);
+      const clip={id:crypto.randomUUID(),source_id:mark.source.source_id,start:+start.toFixed(3),end:Math.min(mark.source.duration,+end.toFixed(3)),title:'标记 '+number(clips.length),notes:'手动标记'};
+      clips.push(clip);
+      notice('已加入成片');
+      manual.add(clip.id);
+      mark=null;
+      dirty=true;
+      render();
+      choose(clips.length-1);
+    }
+    paintMarks();
+  };
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&mark){mark=null;paintMarks();}
+  });
+  function zoomTo(value){
+    $('zoom').value=value;
+    $('zoom').oninput();
+  }
+  $('fit-track').onclick=()=>zoomTo(1);
+  $('magnify').onclick=()=>zoomTo(+$('zoom').value*2);
+  ruler.onkeydown = e => {
+    if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)||busy) return;
+    e.preventDefault();
+    const step=e.shiftKey?1:1/(axis.tracks.find(t=>pointer()<t.end)?.source.fps||30);
+    scrub(e.key==='Home'?0:e.key==='End'?axis.duration:pointer()+(e.key==='ArrowLeft'?-step:step),view==='source'||mark);
+  };
+  let lastTap;
   rail.onpointerdown = e => {
-    if (!total || busy || gesture || e.button!==0 || !e.isPrimary) return;
+    if (!axis.duration || busy || gesture || e.button!==0 || !e.isPrimary) return;
     const shot = e.target.closest('.shot');
-    if (!shot) {
-      if (!e.target.closest('#ruler,#needle')) return;
+    // The first click puts the playhead over the shot, so the next tap can hit either.
+    if(lastTap && (shot||e.target.closest('#needle')) && e.timeStamp-lastTap.time<420 &&
+       Math.abs(e.clientX-lastTap.x)<5 && Math.abs(e.clientY-lastTap.y)<5 && clips[lastTap.i]){
+      const c=clips[lastTap.i];
+      lastTap=null;
+      zoomTo(Math.max(+$('zoom').value*2,axis.duration/(c.end-c.start)*.65));
+      return;
+    }
+    lastTap=null;
+    if (!shot || mark) {
+      if (!e.target.closest('#ruler,#needle,#originals,#shots')) return;
+      ruler.focus({preventScroll:true});
       e.preventDefault();
-      // Capture on the stable rail, since the time labels can be rebuilt mid-drag.
       rail.setPointerCapture(e.pointerId);
-      gesture = {pointerId:e.pointerId};
-      scrub(e.clientX);
+      gesture = {pointerId:e.pointerId,original:!!mark||!!e.target.closest('#originals')||view==='source'&&!e.target.closest('#shots')};
+      scrub(seconds(e.clientX),gesture.original);
       return;
     }
     const i = Number(shot.dataset.shot);
@@ -538,29 +712,27 @@
   rail.onpointermove = e => {
     const g = gesture;
     if (!g || g.pointerId !== e.pointerId) return;
-    if (!g.shot) return scrub(e.clientX);
+    if (!g.shot) return scrub(seconds(e.clientX),g.original);
     const dx = e.clientX-g.x;
     if (!g.drag && Math.abs(dx)<5) return;
     g.drag = true;
     if (g.edge) {
-      g.value = trim(g.clip,g.edge,dx*total/rail.offsetWidth,sourceOf(g.clip).duration);
+      const shift=dx*axis.duration/rail.offsetWidth;
+      g.value = trim({...g.clip,speed:1,speed_plan:null},g.edge,shift,sourceOf(g.clip).duration);
       const candidate = {...g.clip,[g.edge]:g.value};
       if (g.clip.speed_plan?.length) {
         const base = originalRamps.get(g.clip) || g.clip.speed_plan;
         g.ramp = resizeRamp(base,candidate.start,candidate.end);
         candidate.speed_plan = g.ramp;
       }
-      const change = editedClipDuration(candidate)-editedClipDuration(g.clip);
-      const delta = g.edge === 'start' ? -change : change;
-      const [start,end] = ranges[g.i];
-      if (g.edge==='start') g.shot.style.left = pct(start+delta);
-      g.shot.style.width = pct(Math.max(0,end-start+(g.edge==='start'?-delta:delta)));
+      g.shot.style.left=pct(axis.offset(g.clip)+candidate.start);
+      g.shot.style.width=pct(candidate.end-candidate.start);
       g.shot.querySelector('.caption').textContent = '原片 '+time(g.value);
     } else {
       g.shot.style.transform = 'translateX('+dx+'px)';
       g.shot.classList.add('moving');
       const t = seconds(e.clientX);
-      const i = ranges.findIndex(([,end])=>t<end);
+      const i = axis.blocks.findIndex(b=>t>=b.start&&t<b.end);
       g.to = i < 0 ? ranges.length-1 : i;
       all('.shot').forEach((el,j)=>el.classList.toggle('target',j===g.to && g.i!==j));
     }
@@ -569,7 +741,10 @@
     if (!gesture || gesture.pointerId !== e.pointerId) return;
     const g = gesture;
     gesture = null;
-    if (!g.drag) return;
+    if (!g.drag) {
+      if(g.shot&&!g.edge&&e.type==='pointerup')lastTap={time:e.timeStamp,x:e.clientX,y:e.clientY,i:g.i};
+      return;
+    }
     lastRail = null;
     const changed = g.edge ? g.value !== null && g.value !== g.clip[g.edge] : g.i !== g.to;
     if (changed && e.type==='pointerup' && !busy && project===g.project && clips[g.i]===g.clip) {
@@ -595,7 +770,11 @@
   rail.onpointerup = rail.onpointercancel = rail.onlostpointercapture = finish;
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-shot],[data-join]');
-    if (b) choose(Number(b.dataset.shot ?? b.dataset.join), b.hasAttribute('data-join'));
+    if (!b||mark)return;
+    const i=Number(b.dataset.shot ?? b.dataset.join);
+    const target=b.matches('.shot')&&e.detail&&plan[i]?EditorModel.outputAt(plan,i,seconds(e.clientX)-axis.offset(clips[i])):null;
+    choose(i,b.hasAttribute('data-join'),target);
+
   });
 
   function updateMessages() {
@@ -607,6 +786,7 @@
   }
 
   function refresh() {
+    if (mark&&!sources().includes(mark.source)) mark=null;
     if (currentProject !== project?.id) {
       currentProject = project?.id;
       joining=false;
@@ -614,7 +794,8 @@
       manual.clear();
       showAssets(true);
       preview('source');
-      inspect('shot');
+      inspect('idea');
+      mark=null;
       scroll.scrollLeft = 0;
     }
     if (index()<0) { selected=clips[0]?.id; joining=false; }
@@ -633,18 +814,29 @@
     sequence();
     highlight();
     $('play-sequence').disabled = !total || busy;
-    $('split').disabled=busy||!total||!position||position>=total;
+    $('erase').disabled=busy||index()<0;
+    for(const id of ['snapshot','bookmark','ai-marks']) $(id).disabled=busy||!axis.duration;
+    describe();
+    clock();
     $('insert-file').disabled = !project || busy || clips.length >= 100;
   }
   $('split').onclick=()=>{
     if (!total || busy || clips.length>=100) return;
-    const target=transport.locate(plan,position);
-    const c=clips[target.index],at=Math.round(target.source*1000)/1000;
+    const t=pointer();
+    const target=view==='mix'?transport.locate(plan,position):{index:clipAt(t)};
+    const c=clips[target.index];
+    if(!c)return;
+    const at=Math.round((t-axis.offset(c))*1000)/1000;
     if(c.catch_highlight||at-c.start<.1||c.end-at<.1) return notice('请避开片段边界，旧版高光需先移除推进慢放再分割。',true);
     const left={...c,end:at},right={...c,id:crypto.randomUUID(),start:at};
     for(const part of [left,right]){
       if(c.speed_plan) part.speed_plan=resizeRamp(c.speed_plan,part.start,part.end);
       clearLostFocus(part);
+    }
+    const next=clips[target.index+1];
+    if(next){
+      const effect=manualTransitions.get(pairKey(c.id,next.id));
+      if(effect)manualTransitions.set(pairKey(right.id,next.id),effect);
     }
     manualTransitions.set(pairKey(left.id,right.id),'cut');
     clips.splice(target.index,1,left,right);
@@ -653,6 +845,8 @@
     choose(target.index+1);
   };
   const workflow=createWorkflow({inspect,preview,choose,showAssets,refresh,thumbnail});
+  const describe=setupStudio({index,choose,inspect,workflow,showAssets,renderAudio});
+  document.addEventListener('editor:picks',()=>{paintMarks();describe();});
   // The save button can stay enabled over many edits. Listen for the actual
   // state update, including reorder, delete, numeric edits and transitions.
   document.addEventListener('editor:change', refresh);

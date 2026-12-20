@@ -67,6 +67,30 @@ const EditorModel = (() => {
     delete clip.speed_plan;
     return true;
   }
-  return {spans,trim,resizeRamp,moveClip,evidence,replaceSource,clearLostFocus};
+  // Alignment is in original seconds. Only playback uses compact output seconds.
+  function sourceAxis(sources, items) {
+    let duration=0;
+    const tracks=sources.map(source=>{
+      const start=duration;
+      duration+=source.duration;
+      return {source,start,end:duration};
+    });
+    const offset=c=>tracks.find(t=>t.source.source_id===c.source_id)?.start ?? 0;
+    const blocks=items.map(c=>({start:offset(c)+c.start,end:offset(c)+c.end}));
+    const ends=[];
+    for (const block of [...blocks].sort((a,b)=>a.start-b.start)) {
+      const row=ends.findIndex(end=>end<=block.start);
+      block.row=row<0?ends.length:row;
+      ends[block.row]=block.end;
+    }
+    return {tracks,blocks,duration,offset,rows:Math.max(1,ends.length)};
+  }
+  function outputAt(plan,i,sourceTime) {
+    const clip=plan[i];
+    const section=clip.sections.find(s=>sourceTime<s.end) ?? clip.sections.at(-1);
+    const output=section.outputStart+(sourceTime-section.start)/section.speed;
+    return Math.max(plan[i-1]?.outputEnd ?? 0,Math.min(clip.outputEnd,output));
+  }
+  return {sourceAxis,outputAt,spans,trim,resizeRamp,moveClip,evidence,replaceSource,clearLostFocus};
 })();
 if (typeof module !== 'undefined') module.exports = EditorModel;
