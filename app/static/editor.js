@@ -368,11 +368,13 @@
       const jobStatus=$('job');
       jobStatus.textContent=isPreview?'正在渲染成片预览…':'正在导出集锦…';
       jobStatus.hidden=false;
+      setLayoutLoading(true,jobStatus.textContent);
       await save();
       let job=await api('/api/projects/'+owner+'/exports'+(isPreview?'?preview=true':''),{method:'POST'});
       while(['queued','running'].includes(job.status)) {
         await new Promise(resolve=>setTimeout(resolve,800));
         job=await api('/api/jobs/'+job.id);
+        if (job.stage==='mixing') setLayoutLoading(true,'正在混合配乐与现场声…');
       }
       if (job.status!=='completed') throw new Error(job.error||'视频渲染失败');
       if (isPreview) {
@@ -381,6 +383,7 @@
         preview('quality');
         notice('高清预览已就绪');
       } else if (destination) {
+        setLayoutLoading(true,'正在保存集锦…');
         const response=await fetch(job.download_url);
         if(!response.ok || !response.body) throw new Error('无法读取导出视频');
         await response.body.pipeTo(await destination.createWritable());
@@ -1052,7 +1055,6 @@
     if (!clips[index()+1]) joining=false;
     workflow.syncProject();
     if (!$('audio-panel').hidden) renderAudio();
-    if (!$('layout-loader').hidden) preview('source');
     const output = !$('result').hidden;
     document.querySelector('[data-view=output]').disabled = !output || busy;
     document.querySelector('[data-view=mix]').disabled = preselect || !clips.length || busy;
@@ -1069,7 +1071,7 @@
     library();
     sequence();
     highlight();
-    $('play-sequence').disabled = busy || (preselect?!sourceOf():!total);
+    $('play-sequence').disabled = busy || !layoutLoader.hidden || (preselect?!sourceOf():!total);
     sourcePlayIcon();
     $('erase').disabled=busy||(preselect?!workflow.active||workflow.generating:index()<0);
     for(const id of ['snapshot','bookmark']) $(id).disabled=busy||!sourceOf();
@@ -1136,7 +1138,16 @@
       transport.seek(event.target.dataset.key === 'end' ? Math.max(ranges[i][0],ranges[i][1]-0.1) : ranges[i][0]);
     }
   });
-  new MutationObserver(refresh).observe($('layout-loader'),{attributes:true,attributeFilter:['hidden']});
+  new MutationObserver(()=>{
+    if (!layoutLoader.hidden) {
+      previewRequest++;
+      $('video').pause();
+      if (view==='mix') transport.pause();
+      quality.pause();
+      $('result').pause();
+    }
+    refresh();
+  }).observe(layoutLoader,{attributes:true,attributeFilter:['hidden']});
   new MutationObserver(refresh).observe($('batch-progress'),{childList:true});
   new MutationObserver(refresh).observe($('result'),{attributes:true,attributeFilter:['hidden','src']});
   if (project && !busy) loadCut();
