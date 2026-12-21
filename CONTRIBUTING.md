@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢参与盘见开发。盘见是一个本机运行的飞盘视频自动剪辑工作台，当前重点是验证视频上传、自动选段、人工调整和视频导出流程。
+感谢参与逐影开发。逐影是一个本机运行的飞盘视频自动剪辑工作台，当前重点是验证视频上传、自动选段、人工调整和视频导出流程。
 
 本指南适用于两种贡献方式：直接拥有主仓库写入权限的协作者，以及通过 Fork 提交 Pull Request 的外部贡献者。所有改动都应先进入独立分支，再通过 Pull Request 合并到 `main`。
 
@@ -29,7 +29,7 @@ python -m venv .venv
 启动本地服务：
 
 ```powershell
-.\启动盘见.cmd
+.\启动逐影.cmd
 ```
 
 浏览器访问 `http://127.0.0.1:8765/`。服务只绑定本机地址，不要把它直接暴露到公网。
@@ -59,8 +59,8 @@ https://github.com/CurryHeng/panjian.git
 如果你是仓库协作者并拥有写入权限，可以克隆主仓库：
 
 ```powershell
-git clone https://github.com/CurryHeng/panjian.git
-cd panjian
+git clone https://github.com/CurryHeng/panjian.git zhuying
+cd zhuying
 ```
 
 此时 `origin` 指向主仓库。仍然不要直接在 `main` 上开发，应先同步并创建功能分支。
@@ -70,8 +70,8 @@ cd panjian
 在 GitHub 打开主仓库，点击 **Fork**，创建自己的副本，然后克隆自己的 Fork：
 
 ```powershell
-git clone https://github.com/<你的用户名>/panjian.git
-cd panjian
+git clone https://github.com/<你的用户名>/panjian.git zhuying
+cd zhuying
 git remote add upstream https://github.com/CurryHeng/panjian.git
 git remote -v
 ```
@@ -79,7 +79,7 @@ git remote -v
 Fork 模式下：
 
 - `origin` 指向你的个人 Fork，你可以向它推送分支。
-- `upstream` 指向盘见主仓库，用来获取最新的 `main`。
+- `upstream` 指向逐影主仓库，用来获取最新的 `main`。
 - 贡献分支推送到 `origin`。
 - Pull Request 的目标仓库选择 `CurryHeng/panjian`，目标分支选择 `main`。
 - Fork 贡献者不能直接推送主仓库的 `main`，也不能仅凭提交 PR 获得主仓库写入权限。

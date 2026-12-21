@@ -30,7 +30,7 @@ function render() {
     const b=document.createElement('button');b.className='button secondary';b.textContent='删除';b.onclick=()=>{bundle[key].splice(i,1);save();};li.append(b);$('records').append(li);
   });
 }
-function save() { render(); try {localStorage.setItem('panjian-review:'+bundle.media.sha256,JSON.stringify(bundle));notify('已保存到当前浏览器，尚未上传服务器');} catch {notify('浏览器保存失败，请立即下载 JSON 备份');} }
+function save() { render(); try {localStorage.setItem('zhuying-review:'+bundle.media.sha256,JSON.stringify(bundle));notify('已保存到当前浏览器，尚未上传服务器');} catch {notify('浏览器保存失败，请立即下载 JSON 备份');} }
 function seek(value) {
   if(!bundle || !Number.isInteger(value)) return;
   index=Math.max(0,Math.min(count()-1,value));$('sample').value=index;
@@ -44,7 +44,7 @@ $('projects').onchange=async()=>{
     const media=await request(`/api/projects/${encodeURIComponent(pid)}/review-media`);
     if(version!==loadVersion) return;
     bundle={schema_version:1,annotation_source:'human',media,sample_fps:2,visibility:[],events:[],reviewed_ranges:[]};
-    try {const saved=localStorage.getItem('panjian-review:'+media.sha256);if(saved){const b=JSON.parse(saved);validate(b);bundle=b;}} catch {notify('缓存无效，已载入空白标注');}
+    try {const saved=readZhuyingStorage(localStorage,'zhuying-review:'+media.sha256);if(saved){const b=JSON.parse(saved);validate(b);bundle=b;}} catch {notify('缓存无效，已载入空白标注');}
     index=0;$('sample').value=0;$('sample').max=count()-1;$('end').value='';
     $('video').src=`/api/projects/${encodeURIComponent(pid)}/source`;$('workspace').hidden=false;render();notify(`已载入 ${media.name} · ${media.duration.toFixed(2)} 秒`);
   } catch(e){notify(e.message);}

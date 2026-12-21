@@ -4,7 +4,6 @@ import hashlib
 import shutil
 import subprocess
 import logging
-import os
 import threading
 import time
 import uuid
@@ -18,7 +17,7 @@ from fastapi import FastAPI, HTTPException, UploadFile, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app import drafts
@@ -27,8 +26,9 @@ import imageio_ffmpeg
 from app.highlights import build_plan, NoHighlights
 from app.quality import inspect_export
 from app.speed import speed_sections
+from app.settings import setting
 from app.multisource import validate_sources, select_batch
-from app.transitions import Effect, plan_transitions
+from app.transitions import Effect, MAX_TRANSITION_SECONDS, plan_transitions
 
 BASE = Path(__file__).resolve().parent
 MAX_UPLOAD = 2 * 1024 ** 3
@@ -40,8 +40,15 @@ class SpeedInterval(BaseModel):
     start: float = Field(ge=0)
     end: float = Field(gt=0)
     speed: float = Field(ge=0.3, le=2)
-    source: Literal['detected', 'proxy', 'assumed']
+    source: Literal['detected', 'proxy', 'assumed', 'manual']
     reason: str = Field(default='', max_length=200)
+
+
+class FocusPoint(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False, extra='forbid')
+    time: float = Field(ge=0)
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
 
 
 class CatchHighlight(BaseModel):
@@ -50,7 +57,20 @@ class CatchHighlight(BaseModel):
     impact: float = Field(ge=0)
     x: float = Field(ge=0, le=1)
     y: float = Field(ge=0, le=1)
-    zoom: float = Field(ge=1.25, le=5)
+    zoom: float = Field(ge=1, le=5)
+    track: list[FocusPoint] | None = Field(default=None, min_length=2, max_length=7)
+    slow_before: float | None = Field(default=None, ge=.05, le=.30)
+    slow_after: float | None = Field(default=None, ge=.05, le=.38)
+    slow_rate: float | None = Field(default=None, ge=.30, le=1)
+
+    @model_validator(mode='after')
+    def valid_effect(self):
+        profile = (self.slow_before, self.slow_after, self.slow_rate)
+        if any(value is not None for value in profile) and not all(value is not None for value in profile):
+            raise ValueError('慢放范围和速度需同时设置')
+        if self.track and any(a.time >= b.time for a, b in zip(self.track, self.track[1:])):
+            raise ValueError('推进关键帧需要按素材时间排序')
+        return self
 
 
 class DraftFocus(CatchHighlight):
@@ -74,6 +94,31 @@ class Clip(BaseModel):
     turn_ids: list[str] | None = Field(default=None, max_length=200)
 
 
+class CatchSelection(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False, extra='forbid')
+    start: float = Field(ge=0)
+    end: float = Field(gt=0)
+    kind: Literal['sky', 'layout']
+    method: Literal['local', 'qwen'] = 'local'
+
+
+class AgentSearch(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    provider: Literal['ark', 'qwen'] = 'qwen'
+    kind: Literal['sky', 'layout', 'both'] = 'both'
+    asset_ids: list[str] | None = Field(default=None, min_length=1, max_length=100)
+
+
+class AgentFocus(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    provider: Literal['ark', 'qwen'] = 'qwen'
+    kind: Literal['sky', 'layout']
+    start_ms: int = Field(ge=0, strict=True)
+    end_ms: int = Field(gt=0, strict=True)
+    contact_ms: int | None = Field(default=None, ge=0, strict=True)
+    asset_id: str | None = None
+
+
 class MusicMix(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False, extra='forbid')
     music_id: str | None = Field(default=None, pattern=r'^(library|upload)-[0-9a-f]{32}$')
@@ -88,6 +133,7 @@ class TransitionChoice(BaseModel):
     left: str = Field(min_length=1, max_length=80)
     right: str = Field(min_length=1, max_length=80)
     override: Effect | None = None
+    requested_duration: float | None = Field(default=None, ge=2/30, le=MAX_TRANSITION_SECONDS)
 
 
 class Selections(BaseModel):
@@ -98,7 +144,7 @@ class Selections(BaseModel):
 
 
 def create_app(data_dir=None):
-    root = Path(data_dir or os.environ.get('PANJIAN_DATA', BASE.parent / 'data')).resolve()
+    root = Path(data_dir or setting('ZHUYING_DATA', BASE.parent / 'data')).resolve()
     projects = root / 'projects'
     exports = root / 'exports'
     projects.mkdir(parents=True, exist_ok=True)
@@ -108,7 +154,9 @@ def create_app(data_dir=None):
     music_library = BASE.parent / '素材' / '背景音乐'
     audio_extensions = {'.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg'}
     lock = threading.RLock()
-    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='panjian-export')
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='zhuying-export')
+    agent_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='zhuying-agent')
+    agent_active = {}
 
     def read(path):
         if not path.is_file():
@@ -151,9 +199,13 @@ def create_app(data_dir=None):
     @asynccontextmanager
     async def lifespan(app):
         yield
+        with lock:
+            for cancel in agent_active.values():
+                cancel.set()
+        agent_pool.shutdown(wait=True)
         pool.shutdown(wait=True)
 
-    app = FastAPI(title='盘见 · 本地剪辑工作台', lifespan=lifespan)
+    app = FastAPI(title='逐影 · 本地剪辑工作台', lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost', 'testserver'])
 
     @app.exception_handler(RequestValidationError)
@@ -321,7 +373,10 @@ def create_app(data_dir=None):
 
     @app.post('/api/projects/{pid}/drafts')
     def draft(pid: str, request: drafts.DraftRequest):
-        return drafts.generate(read(project_path(pid)), request)
+        path = project_path(pid)
+        result = drafts.generate(read(path), request, directory=path.parent)
+        drafts.check_revision(read(path), request.base_revision)
+        return result
 
     @app.post('/api/batches')
     def new_batch(target: int = Query(60, ge=1)):
@@ -349,20 +404,29 @@ def create_app(data_dir=None):
         path = project_path(pid)
         read(path)
         suffix = Path(file.filename or '').suffix.lower()
-        if suffix not in ('.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'):
-            raise HTTPException(422, '不支持此视频格式')
+        is_image = suffix in ('.jpg', '.jpeg', '.png', '.webp')
+        if not is_image and suffix not in ('.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'):
+            raise HTTPException(422, '不支持此素材格式')
         sid = uuid.uuid4().hex
         dest = path.parent / (sid + suffix)
+        source = dest.with_suffix('.mp4') if is_image else dest
         try:
             size = 0
             with dest.open('xb') as stream:
                 while chunk := file.file.read(1024 * 1024):
                     size += len(chunk)
-                    if size > MAX_UPLOAD:
-                        raise HTTPException(413, '单个视频上限为 2 GiB')
+                    if size > (20 * 1024 ** 2 if is_image else MAX_UPLOAD):
+                        raise HTTPException(413, '单张图片上限为 20 MiB' if is_image else '单个视频上限为 2 GiB')
                     stream.write(chunk)
+            if is_image:
+                # A short still uses the same preview, trim and export paths as video.
+                run_ffmpeg(['-y', '-loop', '1', '-framerate', '30', '-i', dest, '-t', 3, '-an',
+                            '-vf', 'scale=1920:1080:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1',
+                            '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', source])
             item = dict(source_id=sid, name=Path(file.filename).name, bytes=size,
-                        source_name=dest.name, status='pending', **probe(dest))
+                        source_name=source.name, status='pending', **probe(source))
+            if is_image:
+                item.update(kind='image', original_name=dest.name)
             with lock:
                 ensure_idle(pid)
                 project = read(path)
@@ -382,14 +446,18 @@ def create_app(data_dir=None):
                 return project
         except (HTTPException, ValueError, OSError) as exc:
             dest.unlink(missing_ok=True)
+            if is_image:
+                source.unlink(missing_ok=True)
             if isinstance(exc, HTTPException):
                 raise
             if isinstance(exc, OSError):
                 raise HTTPException(507, '写入失败，请检查磁盘空间') from exc
             raise HTTPException(422, str(exc)) from exc
+        finally:
+            file.file.close()
 
     def find_source(project, sid):
-        if 'sources' not in project and sid is None:
+        if 'sources' not in project and sid in (None, project['id']):
             return project
         for item in project.get('sources', []):
             if sid is None or item['source_id'] == sid:
@@ -410,7 +478,7 @@ def create_app(data_dir=None):
                                                       project.get('transitions', []))
             update_batch(project)
             write(path, project)
-            for name in (item['source_name'], item.get('preview_name'), sid + '.json'):
+            for name in (item['source_name'], item.get('original_name'), item.get('preview_name'), sid + '.json'):
                 if name:
                     try:
                         (path.parent / name).unlink(missing_ok=True)
@@ -464,6 +532,149 @@ def create_app(data_dir=None):
                     temp.unlink(missing_ok=True)
         return FileResponse(directory / (preview_name or item['source_name']))
 
+    @app.post('/api/projects/{pid}/catch-candidates')
+    def catch_candidates(pid: str):
+        from app.catch_search import find_candidates
+
+        path = project_path(pid)
+        project = read(path)
+        try:
+            return find_candidates(path.parent / project['source_name'], project['duration'])
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            logger.exception('Local candidate search failed')
+            raise HTTPException(422, '本机分析失败，请检查 MediaPipe 依赖、模型和视频') from exc
+
+    @app.post('/api/projects/{pid}/catch-focus')
+    def catch_focus(pid: str, choice: CatchSelection):
+        from app.catch_search import POSE_MODEL, PoseDetector, framing, local_focus
+        from app.visual_review import QwenReviewer, ReviewError
+
+        path = project_path(pid)
+        project = read(path)
+        source = path.parent / project['source_name']
+        if not 0 < choice.end - choice.start <= 7.001 or choice.end > project['duration']:
+            raise HTTPException(422, '候选时间范围无效')
+        try:
+            if choice.method == 'qwen':
+                start = round(choice.start * 1000)
+                end = round(choice.end * 1000)
+                offset = max(0, (end - start - 6000) // 2)
+                result = QwenReviewer.from_environment().review(
+                    source, start + offset, min(end, start + offset + 6000),
+                    source_size=(project['width'], project['height']))
+                if not result['subject_box'] or result['contact_ms'] is None:
+                    return None
+                proposal = dict(kind=choice.kind, impact=result['contact_ms'] / 1000,
+                                box=result['subject_box'])
+            else:
+                detector = PoseDetector(POSE_MODEL)
+                try:
+                    proposal = local_focus(detector, source, choice.start, choice.end, choice.kind)
+                finally:
+                    detector.model.close()
+            return framing(proposal, project['duration'])
+        except ReviewError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except (ImportError, OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(422, '无法定位，请手动选择触盘位置') from exc
+
+    def run_agent_scan(path, config, sources, kinds, state, cancel):
+        from app.catch_agent import scan_source
+
+        try:
+            candidates, failures = [], []
+            for index, (sid, source) in enumerate(sources):
+                if cancel.is_set():
+                    break
+                previous_done, previous_total = state['done'], state['total']
+
+                def progress(done, total, found, errors):
+                    rows = [dict(row, asset_id=sid) for row in found]
+                    failed = [dict(row, asset_id=sid) for row in errors]
+                    state.update(done=previous_done + done, total=previous_total + total,
+                                 candidates=candidates + rows, failures=failures + failed,
+                                 asset_index=index + 1, asset_done=done, asset_total=total)
+                    write(path, state)
+
+                scan_source(config, path.parent / source['source_name'], int(source['duration'] * 1000),
+                            kinds, progress, cancel.is_set)
+                candidates, failures = state['candidates'], state['failures']
+            state['status'] = 'cancelled' if cancel.is_set() else 'completed'
+        except Exception:
+            logger.exception('Agent scan failed')
+            state.update(status='failed', error='原片分析中断，请重试。')
+        finally:
+            with lock:
+                agent_active.pop(path, None)
+                write(path, state)
+
+    @app.post('/api/projects/{pid}/catch-agent/search', status_code=202)
+    def start_agent_search(pid: str, choice: AgentSearch):
+        from app.catch_agent import configured_model
+        from app.visual_review import ReviewError
+
+        project_file = project_path(pid)
+        project = read(project_file)
+        sources = drafts.assets(project)
+        ids = list(dict.fromkeys(choice.asset_ids or list(sources)))
+        if not ids or any(sid not in sources or sources[sid].get('kind') == 'image' for sid in ids):
+            raise HTTPException(422, '请从当前项目选择要分析的视频')
+        try:
+            config = configured_model(choice.provider)
+        except ReviewError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        path = project_file.with_name('agent-search.json')
+        kinds = ('sky', 'layout') if choice.kind == 'both' else (choice.kind,)
+        with lock:
+            if agent_active:
+                raise HTTPException(409, '已有原片正在分析，请等待完成或取消。')
+            cancel = threading.Event()
+            state = dict(status='running', provider=choice.provider, kind=choice.kind, asset_ids=ids,
+                         done=0, total=0, candidates=[], failures=[], asset_index=0, asset_count=len(ids))
+            write(path, state)
+            agent_active[path] = cancel
+            agent_pool.submit(run_agent_scan, path, config, [(sid, sources[sid]) for sid in ids],
+                              kinds, state, cancel)
+        return {'status': 'running'}
+
+    @app.get('/api/projects/{pid}/catch-agent/search')
+    def get_agent_search(pid: str):
+        project_file = project_path(pid)
+        read(project_file)
+        path = project_file.with_name('agent-search.json')
+        with lock:
+            result = read(path) if path.is_file() else {'status': 'idle'}
+            if result['status'] == 'running' and path not in agent_active:
+                result.update(status='failed', error='服务已经重启，请重新分析。')
+            return result
+
+    @app.post('/api/projects/{pid}/catch-agent/cancel')
+    def cancel_agent_search(pid: str):
+        project_file = project_path(pid)
+        read(project_file)
+        path = project_file.with_name('agent-search.json')
+        with lock:
+            if path in agent_active:
+                agent_active[path].set()
+        return {'status': 'cancelling'}
+
+    @app.post('/api/projects/{pid}/catch-agent/focus')
+    def agent_focus(pid: str, choice: AgentFocus):
+        from app.catch_agent import configured_model, plan_edit
+        from app.visual_review import ReviewError
+
+        path = project_path(pid)
+        source = find_source(read(path), choice.asset_id)
+        if source.get('kind') == 'image' or not choice.start_ms < choice.end_ms <= round(source['duration'] * 1000):
+            raise HTTPException(422, '候选时间范围无效')
+        if choice.contact_ms is not None and not choice.start_ms < choice.contact_ms < choice.end_ms:
+            raise HTTPException(422, '触盘提示需在候选区间内')
+        try:
+            return plan_edit(configured_model(choice.provider), path.parent / source['source_name'],
+                             choice.start_ms, choice.end_ms, choice.contact_ms, choice.kind)
+        except ReviewError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
     @app.put('/api/projects/{pid}/clips')
     def save_clips(pid: str, selection: Selections):
         with lock:
@@ -479,6 +690,9 @@ def create_app(data_dir=None):
             if len({c['id'] for c in clips}) != len(clips):
                 raise HTTPException(422, '片段编号不能重复')
             for clip in clips:
+                if clip.get('catch_highlight'):
+                    clip['catch_highlight'] = {key: value for key, value in clip['catch_highlight'].items()
+                                               if value is not None}
                 try:
                     speed_sections(clip)
                 except ValueError as exc:
@@ -508,8 +722,8 @@ def create_app(data_dir=None):
             write(path, job)
             try:
                 plan = read(cache) if cache.exists() else None
-                turns_enabled = os.environ.get('PANJIAN_TURN_PLAN', '1') != '0'
-                ramp_enabled = os.environ.get('PANJIAN_SPEED_RAMP', '1') != '0'
+                turns_enabled = setting('ZHUYING_TURN_PLAN', '1') != '0'
+                ramp_enabled = setting('ZHUYING_SPEED_RAMP', '1') != '0'
                 if (not plan or ('turns' in plan) != turns_enabled
                         or (turns_enabled and plan.get('speed_ramp', {}).get('enabled') != ramp_enabled)):
                     plan = build_plan(location.parent / item['source_name'], item['duration'])
@@ -607,11 +821,13 @@ def create_app(data_dir=None):
                        '导出失败，请确认磁盘空间、片段范围及视频可播放性后重试。'))
         write(path, job)
 
-    def queue_job(project, automatic=False, append=False):
+    def queue_job(project, automatic=False, append=False, preview=False):
         jid = uuid.uuid4().hex
         job = {'id': jid, 'project_id': project['id'], 'status': 'queued', 'error': None, 'automatic': automatic}
         if append:
             job['append'] = True
+        if preview:
+            job['preview'] = True
         mix = project.get('mix')
         if not append and mix and mix.get('music_id'):
             settings = MusicMix(**mix)
@@ -639,7 +855,7 @@ def create_app(data_dir=None):
             return queue_job(project, automatic=True, append=append)
 
     @app.post('/api/projects/{pid}/exports')
-    def start_export(pid: str):
+    def start_export(pid: str, preview: bool = False):
         with lock:
             project = read(project_path(pid))
             if not project['clips']:
@@ -647,7 +863,7 @@ def create_app(data_dir=None):
             active = [read(p) for p in exports.glob('*/job.json')]
             if any(j['status'] in ('queued', 'running') for j in active):
                 raise HTTPException(409, '已有导出任务，请等待完成后再试')
-            return queue_job(project)
+            return queue_job(project, preview=preview)
 
     @app.get('/api/jobs/{jid}/quality')
     def get_quality(jid: str):
@@ -670,7 +886,7 @@ def create_app(data_dir=None):
     def list_exports(pid: str):
         read(project_path(pid))
         paths = sorted(exports.glob('*/job.json'), key=lambda p: p.stat().st_mtime_ns)
-        return [j for p in paths if (j := read(p))['project_id'] == pid]
+        return [j for p in paths if (j := read(p))['project_id'] == pid and not j.get('preview')]
 
     @app.get('/api/exports/{jid}')
     def download(jid: str):
@@ -678,7 +894,7 @@ def create_app(data_dir=None):
         if job['status'] != 'completed':
             raise HTTPException(409, '视频尚未生成')
         return FileResponse(job_path(jid).parent / 'highlight.mp4', media_type='video/mp4',
-                            filename='panjian-highlight.mp4')
+                            filename=None if job.get('preview') else 'zhuying-highlight.mp4')
 
     @app.get('/')
     def index():

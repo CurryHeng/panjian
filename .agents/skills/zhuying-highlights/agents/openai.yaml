@@ -1,0 +1,4 @@
+interface:
+  display_name: "逐影 · 接盘高光"
+  short_description: "开发并验证飞盘高光预选、接盘定位、推进慢放和可编辑时间轴"
+  default_prompt: "使用 $zhuying-highlights 检查逐影的 Sky 和 Layout 预选与剪辑效果。"

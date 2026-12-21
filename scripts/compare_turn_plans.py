@@ -16,7 +16,7 @@ results=[]
 for index,source in enumerate(args.sources,1):
     duration=probe(source)['duration']
     for name,turn,ramp in [('legacy','0','0'),('turn_speed','1','1'),('turn_plain','1','0')]:
-        os.environ['PANJIAN_TURN_PLAN']=turn;os.environ['PANJIAN_SPEED_RAMP']=ramp
+        os.environ['ZHUYING_TURN_PLAN']=turn;os.environ['ZHUYING_SPEED_RAMP']=ramp
         folder=root/f'{index}-{name}';folder.mkdir(exist_ok=True)
         plan=build_plan(source,duration)
         (folder/'edit-plan.json').write_text(json.dumps(plan,ensure_ascii=False,indent=2),encoding='utf-8')

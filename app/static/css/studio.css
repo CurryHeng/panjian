@@ -9,7 +9,11 @@
 #screen-scale option{background:var(--panel)}
 .editor .viewer:fullscreen{width:100%;height:100%;background:var(--bg)}
 .viewer .screen{overflow:hidden}
-#source-view video#video,#mix-video,#mix-crop,#result{transform:scale(var(--scale,1));transform-origin:center}
+#source-view video#video,#mix-video,.mix-buffer,#mix-crop,#quality-video,#result{transform:scale(var(--scale,1));transform-origin:center}
+#mix-view .screen{isolation:isolate}
+#mix-crop{z-index:1}
+#quality-view:not([hidden]){display:flex;flex:1;min-height:0}
+#quality-view .screen{width:100%}
 #output-view{overflow:clip}
 .editor #empty h3{margin:0}
 .editor #empty p{display:none}
@@ -34,7 +38,7 @@
 #video-specs{display:grid;grid-template-columns:auto 1fr;gap:10px 16px;margin:0 0 16px;border-bottom:1px solid var(--line);padding-bottom:16px}
 #video-specs dt{color:var(--muted)}
 #video-specs dd{margin:0;text-align:right;overflow-wrap:anywhere}
-/* Four rows share a source-time ruler. */
+/* The workbench ruler uses output time. Preselection rows use source time. */
 .editor .sequence{--band:calc((var(--rail-h) - 154px)/2);--lane:var(--band);padding:0 14px}
 .editor .transport{height:43px;gap:12px}
 .edit-actions{display:flex;gap:3px;align-items:center;border-left:1px solid var(--line);padding-left:10px}
@@ -77,3 +81,61 @@
 .editor #needle:hover:before{border-top-color:var(--text)}
 @media(max-width:960px){.editor .transport{gap:5px}.editor .sequence{padding-inline:8px}.editor .lanes{grid-template-columns:58px minmax(0,1fr)}.editor .transport #total{display:none}}
 @media(max-width:560px){.editor .transport{gap:2px}.editor .edit-actions{padding-left:2px;gap:0}.editor .views{gap:7px}.editor .viewer{padding-inline:8px}.editor .views span{display:none}.editor .views button{font-size:12px}.editor .transport .zoom{display:none}.editor .lanes{grid-template-columns:54px minmax(0,1fr)}}
+
+.editor .library-tabs{justify-content:flex-start;gap:16px}
+.editor .library-tabs svg{display:inline-block;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;vertical-align:middle;margin-right:4px}
+.asset-filters{display:flex;gap:4px;flex-wrap:wrap;margin-block:8px;border-bottom:1px solid var(--line)}
+.asset-filters button{padding:5px 10px;color:var(--muted);background:transparent;border:0;border-bottom:2px solid transparent}
+.asset-filters button[aria-pressed=true]{color:var(--text);border-color:var(--lime)}
+#asset-list .audio-asset{align-items:end;min-width:0;overflow-wrap:anywhere;min-height:72px;background:var(--panel-2);border:1px solid var(--line)}
+.editor #source-tools:not([hidden]){padding-block:12px}
+#scan-assets{margin:12px 0;border:1px solid var(--line);padding:6px 8px}
+#scan-assets legend{font-size:12px;color:var(--muted)}
+#scan-list{display:grid;gap:3px;max-height:106px;overflow:auto}
+#scan-list label{display:flex;align-items:center;gap:5px;overflow-wrap:anywhere}
+.uncertain-picks{display:flex;align-items:center;gap:5px;padding:6px 0;color:var(--muted);font-size:12px}
+#picks .pick-row{grid-template-columns:20px minmax(0,1fr) auto}
+#picks .remove-pick{font-size:12px;padding:4px;color:var(--muted)}
+#search-state:not(:empty){padding-block:6px}
+#draft-status:empty,#idea-summary:empty,.editor #mix-state:empty{display:none}
+.editor:not(.preselect) .sequence{--band:clamp(56px,calc(var(--rail-h) - 135px),140px)}
+.editor .lanes{grid-template-columns:44px minmax(0,1fr)}
+.editor .lane-labels span{padding-left:8px}
+.editor #edit-labels span:nth-child(3){height:28px;margin:0}
+.editor #effects{position:absolute;top:calc(28px + var(--band) * .5 - 12px);left:0;right:0;height:24px;margin:0;pointer-events:none;background:transparent}
+.editor #effects .effect{display:grid;place-items:center;width:24px;transform:translateX(-50%);pointer-events:auto;z-index:2}
+.editor #soundtrack:not(.filled){border:1px dashed var(--line);background:transparent}
+.editor #soundtrack:not(.filled):hover::before{content:"＋"}
+.editor #shots{touch-action:none}
+.editor.preselect .sequence{--band:clamp(42px,calc((var(--rail-h) - 93px)/3),100px)}
+.editor.preselect .lanes{grid-template-columns:62px minmax(0,1fr)}
+.editor.preselect #pick-labels span:last-child{height:var(--band)}
+.editor.preselect :is(#effects,#total,#add,#catch-add){display:none}
+.editor.preselect #ai-marks[aria-pressed=true]{color:var(--lime)}
+.pick-lane{position:relative;height:var(--band);margin-bottom:5px;background:var(--panel-2);touch-action:none}
+#manual-lane{cursor:crosshair}
+.pick-block{position:absolute;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:left;min-width:2px;padding:0 8px;color:var(--text);background:var(--line);border:1px solid var(--muted);font-size:12px;cursor:pointer;touch-action:none}
+#manual-lane .pick-block{border-style:dashed;background:var(--panel)}
+.pick-block[aria-pressed=true]{border:2px solid var(--lime)}
+.pick-block.unchecked{opacity:.45}
+.pick-block.drawing{height:100%;pointer-events:none}
+.pick-block i{position:absolute;inset-block:0;width:min(6px,35%);cursor:ew-resize}
+.pick-block i[data-pick-edge=start]{left:0}
+.pick-block i[data-pick-edge=end]{right:0}
+.pick-block[aria-pressed=true] i{background:var(--lime)}
+#preselect-dialog{width:min(100%,calc(100% - 20px));max-width:none;max-height:calc(100dvh - 16px);padding:0;border:1px solid var(--line);background:var(--bg);color:var(--text);overflow:auto}
+#preselect-dialog::backdrop{background:var(--bg)}
+.preselect-header{display:flex;align-items:center;justify-content:space-between;height:var(--head);padding:0 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+.editor #preselect-dialog .workspace{height:max(356px,calc(100dvh - var(--head) - var(--rail-h) - var(--divider) - 20px))}
+#preselect-dialog :is(.library-tabs,.views [data-view],.tools){display:none}
+#picks .pick-row:has(button[aria-pressed=true]){outline:1px solid var(--lime);outline-offset:1px}
+.transition-control .transition-length{grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px}
+.transition-length input{flex:1}
+.transition-length output{min-width:56px}
+#speed-sections{border-top:1px solid var(--line);padding-block:10px}
+#shot-tool:has(.transition-control:not([hidden])) #speed-sections{display:none}
+#speed-sections h3{margin:0 0 8px;font-size:13px}
+#speed-sections button{padding:5px 8px;background:var(--panel-2);color:var(--text);border:1px solid var(--line);font-size:12px}
+#speed-sections div,#speed-sections label{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px}
+#speed-sections input{width:65px}
+.shot .speed-span{position:absolute;top:0;min-width:0;overflow:hidden;padding:0 2px;pointer-events:none;background:var(--panel);border-inline-end:1px solid var(--muted);color:var(--text);font:12px/18px var(--body)}

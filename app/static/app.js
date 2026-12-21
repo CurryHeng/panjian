@@ -123,7 +123,7 @@ async function openProject(id) {
   switchSource(project.sources?.[0]?.source_id ?? null);
   resetBeats();
   $('job').textContent = ''; $('downloads').replaceChildren(); $('result').removeAttribute('src'); $('result').hidden = true; $('download-options').hidden = true; render();
-  localStorage.setItem('panjian-project', id);
+  localStorage.setItem('zhuying-project', id);
   const jobs = await api(`/api/projects/${id}/exports`);
   jobs.filter(j => j.status === 'completed').forEach(addDownload);
   const pending = jobs.find(j => ['queued', 'running'].includes(j.status));
@@ -136,7 +136,7 @@ async function openProject(id) {
 }
 function safeDownloadName() {
   let name = ($('download-name').value || '').trim().replace(/[\\/:*?"<>|]/g, '_');
-  if (!name) name = 'panjian-highlight';
+  if (!name) name = 'zhuying-highlight';
   if (!/\.mp4$/i.test(name)) name += '.mp4';
   $('download-name').value = name;
   return name;
@@ -161,6 +161,7 @@ async function chooseLocation(job) {
 $('download-name').addEventListener('blur', safeDownloadName);
 
 function addDownload(job) {
+  if ($('quality-preview')) return;
   if (document.getElementById(`download-${job.id}`)) return;
   const a = document.createElement('a'); a.id = `download-${job.id}`;
   a.href = job.download_url; a.download = safeDownloadName(); a.textContent = job.music_name ? '下载配乐集锦' : '下载原声集锦';
@@ -315,7 +316,7 @@ window.addEventListener('beforeunload', event => { if (dirty) { event.preventDef
   try {
     try { await refreshMusic(); } catch (error) { notice('音乐列表暂不可用，可继续编辑视频', true); }
     const projects = await refreshProjects();
-    const remembered = localStorage.getItem('panjian-project');
+    const remembered = readZhuyingStorage(localStorage, 'zhuying-project');
     const chosen = projects.find(p => p.id === remembered) || projects[0];
     if (chosen) { $('projects').value = chosen.id; await openProject(chosen.id); }
   } catch (e) { notice(e.message, true); }

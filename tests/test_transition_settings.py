@@ -32,6 +32,11 @@ def test_transition_preferences_follow_adjacent_clip_ids(tmp_path):
         assert client.get(f'/api/projects/{pid}').json()['transitions'] == rows
         clips[1]['start'] += 0.5
         assert save(clips)[0]['effect'] == 'wipeleft'
+        longer = [dict(left='a', right='b', override='wipeleft', requested_duration=1.2)]
+        row = save(clips, transitions=longer)[0]
+        assert row['requested_duration'] == 1.2
+        assert row['duration'] == pytest.approx(22 / 30)
+        assert save(clips)[0] == row
         assert save(clips, transitions=[])[0]['effect'] == 'slideleft'
         assert all(row['override'] is None for row in save(clips[::-1], transitions=choices))
         bad = [dict(left='a', right='b', override='unknown')]

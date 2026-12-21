@@ -91,16 +91,33 @@ def _catch_zoom_filter(highlight, section, size):
     # Evaluate the same smoothstep on source time in both the preview and export.
     relative = section['start'] - highlight['impact']
     clock = f'(it+({relative:.9f}))'
-    enter = f'clip(({clock}+0.46)/0.34,0,1)'
-    leave = f'clip(({clock}-0.18)/0.28,0,1)'
+    before, after = highlight.get('slow_before'), highlight.get('slow_after')
+    if before is not None:
+        enter = f'clip(({clock}+{before + .18:.6f})/.18,0,1)'
+        leave = f'clip(({clock}-{after:.6f})/.12,0,1)'
+    else:
+        enter = f'clip(({clock}+0.46)/0.34,0,1)'
+        leave = f'clip(({clock}-0.18)/0.28,0,1)'
     smooth = lambda u: f'({u}*{u}*(3-2*{u}))'
     amount = highlight['zoom'] - 1
     zoom = f"1+{amount:.6f}*({smooth(enter)}-{smooth(leave)})"
     width, height = (value // 2 * 2 for value in size)
-    x, y = (highlight[axis] for axis in ('x', 'y'))
+    def center(axis):
+        track = highlight.get('track') or []
+        if not track:
+            return f'{highlight[axis]:.9f}'
+        source_time = f'(it+{section["start"]:.9f})'
+        terms = [f'{track[0][axis]:.9f}']
+        for first, second in zip(track, track[1:]):
+            delta = second[axis] - first[axis]
+            terms.append(f'({delta:.9f})*clip(({source_time}-{first["time"]:.9f})/'
+                         f'{second["time"]-first["time"]:.9f},0,1)')
+        return '(' + '+'.join(terms) + ')'
+
+    x, y = (center(axis) for axis in ('x', 'y'))
     return (f"setpts=PTS-STARTPTS,fps=30,scale=iw*2:ih*2:flags=bicubic,"
-            f"zoompan=z='{zoom}':x='clip(iw*{x:.9f}-iw/(2*zoom),0,iw-iw/zoom)':"
-            f"y='clip(ih*{y:.9f}-ih/(2*zoom),0,ih-ih/zoom)':d=1:s={width}x{height}:fps=30,")
+            f"zoompan=z='{zoom}':x='clip(iw*{x}-iw/(2*zoom),0,iw-iw/zoom)':"
+            f"y='clip(ih*{y}-ih/(2*zoom),0,ih-ih/zoom)':d=1:s={width}x{height}:fps=30,")
 
 
 def _encode_section(source, section, output, framing, *, scale, audio, gain=1):
@@ -117,7 +134,7 @@ def _encode_section(source, section, output, framing, *, scale, audio, gain=1):
                            f'tpad=stop_mode=clone:stop_duration={min(length, 1):.9f}',
                     '-af', 'asetpts=PTS-STARTPTS,' + atempo_chain(speed) + f',volume={gain:.6f},apad',
                     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
-                    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '48000',
+                    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '48000', *channels,
                     '-t', length, output])
 
 

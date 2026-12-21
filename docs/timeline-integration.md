@@ -1,4 +1,4 @@
-# 盘见 AI 自动剪辑与编辑器对接
+# 逐影 AI 自动剪辑与编辑器对接
 
 **状态：v1 评审草案，待两条开发线共同确认。** 本文用于约定多素材时间轴和 AI 草稿的交接方式。现有工作台仍以单视频项目为主。文中的接口名称和数据结构是提案。
 
@@ -46,3 +46,57 @@
 4. 导出并核对 Sky 推近、触盘慢放和 BGM。另用同一份示例验证短叠化的交叠计算。生成期间修改一次项目，确认版本不匹配时当前编辑仍可保留。
 
 现有实现参考 [分段速度](../app/speed.py)、[转场与导出](../app/media.py)、[AI 候选计划](../app/highlights.py) 和 [接盘标记](../app/static/catch-highlight.js)。
+
+## 多素材视频草稿联调
+
+[时间轴模块](../app/timeline.py) 提供 `generate_draft` 和 `render_draft`。生成时可传入已复核的接盘标记及对应的显式变速区间。人物运动推荐保留候选状态，模型分数用于排序。生成和导出入口也可以从仓库根目录运行。
+
+```powershell
+python -m app.timeline generate media-bindings.json highlights.timeline.json --project-id demo
+python -m app.timeline render media-bindings.json highlights.timeline.json highlights.mp4
+```
+
+`media-bindings.json` 是素材 ID 到本地文件的映射，例如 `{"match_1":"素材/视频/1.mp4","match_2":"素材/视频/2.mp4"}`。相对路径以绑定文件所在目录为准。编辑草稿中的片段、位置或叠化后，使用同一条导出命令。当前入口支持单条视频轨、原声、时间轴留空、短叠化、分段变速及接盘推进。网页加载和编辑入口由编辑器分支接入。
+
+本地 NanoDet Demo 会给动作候选生成 `focus_highlight`，复用接盘推进曲线。这个扩展包含 `impact_ms`（效果中心的素材时间）、`x/y` 和 `zoom`，与 `catch_highlight` 二选一。局部慢放仍由 `speed_segments` 表达。飞盘邻近和人物运动峰值用于自动定位效果，动作与控盘维持候选状态。编辑器接入此扩展时应随片段保存、恢复及导出这些参数。
+
+## 外部视觉复核
+
+[百炼复核模块](../app/visual_review.py) 提供后端调用入口 `QwenReviewer.review(source, start_ms, end_ms, source_size=(width, height))`。它每 250 毫秒抽一张画面，最多 24 张，只发送当前候选的画面和时间戳。模型返回动作、控盘、接近触盘的图片编号和接盘者方框。程序自己将编号映射到原片毫秒，触盘位置的精度受抽帧间隔影响。
+
+本机可以在仓库根目录的 `.env` 写一行 `DASHSCOPE_API_KEY=你的百炼Key`，保存后程序会自动读取。该文件已被 Git 忽略。也可以设置 `ZHUYING_REVIEW_MODEL` 指定百炼已开通的多图视觉模型，默认是 `qwen3-vl-plus`。部署时优先使用后端服务环境变量或密钥管理器，进程环境变量优先于本地文件。
+
+百炼控制台显示业务空间专属地址时，将「按量付费 Base URL」中的 OpenAI 兼容地址填到 `DASHSCOPE_BASE_URL`，保留末尾的 `/compatible-mode/v1`。程序会自动补上 `/chat/completions`。
+
+```powershell
+python -m scripts.local_highlight_demo '素材/视频/1.mp4' --review-api qwen --check-api
+python -m scripts.local_highlight_demo '素材/视频/1.mp4' '素材/视频/2.mp4' --review-api qwen --output 'runtime-logs/qwen-review'
+```
+
+`api-comparison.csv` 的 `selected` 是本地复核的选择，`api_selected` 是经过外部复核及本地定位校验后的出片选择。外部模型认为接住的 Sky 或 Layout 先经 NanoDet 定位校验。触盘附近的人物框必须和模型框唯一匹配，且前后各两帧都能关联到相同目标。通过后用本地检测框计算推进位置，慢放仍以 API 提议的帧为中心。此检查验证人物位置的一致性，接盘动作和控盘仍是外部模型的判断。
+
+报告的 `api_location_check` 记录校验结果。框未匹配、人员混淆或缺少前后帧时，候选留在报告中待确认。接口失败也会记录到对应窗口。若本轮没有入选片段，仍会生成对照报告。建议不同运行使用不同输出目录。网页的自动剪辑入口需调用同一复核模块并应用生成的多素材轨道。
+
+其他兼容 OpenAI Chat Completions 的视觉接口可以用 `--review-api compatible`。在后端设置三个变量。模型需要支持单次请求中的多张 Base64 JPEG，最多 24 张，并在 `choices[0].message.content` 中返回文本。使用不同请求协议的供应商可以实现相同的 `review` 方法并返回同样的复核结果。
+
+| 后端环境变量 | 配置 |
+| --- | --- |
+| `ZHUYING_REVIEW_API_URL` | 供应商完整的 HTTPS 请求地址，包含 `/chat/completions` |
+| `ZHUYING_REVIEW_MODEL` | 供应商的多图视觉模型 ID |
+| `ZHUYING_REVIEW_API_KEY` | 该供应商的 API Key |
+
+### 视觉 Agent 实验入口
+
+当前单素材工作台的「视觉 Agent 找片」为独立入口。选定识别类型后，`POST /api/projects/{id}/catch-agent/search` 提交原片扫描任务。`GET` 同一路径返回进度、候选和失败区间，`POST /api/projects/{id}/catch-agent/cancel` 停止发送后续区间。初筛使用重叠的 10 秒窗口，每 8 秒起一个窗口，抽帧时间以解码得到的素材时间戳为准。近似触盘时间只作定位线索。同一触盘附近的重复结果合并。
+
+用户可编辑候选起止时间、改动作类型或补片。`POST /api/projects/{id}/catch-agent/focus` 只处理用户指定的候选。解析密集原片帧得到触盘点和接盘者位置后，另用接盘者附近的局部画面复核落地控盘。通过时返回推进慢放，否则保留待确认状态。待确认片段可按原速、原构图加入时间轴。成功后按普通片段保存，用户可重新设置触盘时间、慢放、推进倍率和固定推进中心。现有片段不会被 Agent 替换。
+
+这个入口对当前网页的 `catch_highlight` 增加可选 `track` 和慢放参数。`track` 里的 `time` 是原片秒数，`x/y` 是归一化焦点中心。`slow_before`、`slow_after` 是相对 `impact` 的秒数，`slow_rate` 是这一段的相对倍速。浏览器预览和 FFmpeg 导出都按原片时间在多个焦点间插值。将该能力移植到多素材时间轴时，焦点时间需要在接口边界转换为毫秒，慢放由 `speed_segments` 表达。
+
+| `.env` 中的变量 | 视觉 Agent 用途 |
+| --- | --- |
+| `DASHSCOPE_API_KEY`、`DASHSCOPE_BASE_URL` | 沿用百炼后端配置，网页默认使用百炼 |
+| `ZHUYING_QWEN_VISION_MODEL` | 可选，单独指定 Agent 视觉模型，默认沿用百炼复核模型 |
+| `ARK_API_KEY`、`ZHUYING_ARK_VISION_MODEL` | 在火山方舟开通多图理解后，填写 API Key 和模型 ID 或推理接入点 ID |
+
+网页将选中的原片画面发到用户选定的视觉服务，精定位也使用同一选择。密钥由后端读取。两阶段均使用带帧号的多图输入，便于将模型返回的编号还原到实际素材时间。对测试片优先使用本地网页走真实上传、找片、入轨、保存与导出，精度报告分别记录原片扫描覆盖和已给候选内的定位表现。

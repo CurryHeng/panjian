@@ -74,7 +74,7 @@ async function importBatch(files, append = false, addToTrack = null) {
   if (busy || !files.length) return;
   if (addToTrack && clips.length + files.length > 100) return notice('导轨最多支持 100 个片段',true);
   busy = true; status();
-  setLayoutLoading(true, '正在导入视频…', true);
+  setLayoutLoading(true, '正在导入素材…', true);
   uploadErrors = [];
   try {
     const target = project?.target || 60;
@@ -82,6 +82,7 @@ async function importBatch(files, append = false, addToTrack = null) {
     const batch = append ? project : await api('/api/batches?target='+target,{method:'POST'});
     const url = '/api/projects/'+batch.id;
     const added = [];
+    let audioAdded=0;
     for (const [i,file] of files.entries()) {
       setLayoutLoading(true, `正在导入 ${i+1} / ${files.length}`);
       batchProgress('正在导入 '+(i+1)+' / '+files.length+' · '+file.name);
@@ -89,20 +90,25 @@ async function importBatch(files, append = false, addToTrack = null) {
         if (file.size > 2 * 1024 ** 3) throw new Error('超过 2 GiB');
         const form = new FormData();
         form.append('file',file);
+        if (/\.(mp3|wav|m4a|aac|flac|ogg)$/i.test(file.name) && !addToTrack) {
+          await api('/api/music',{method:'POST',body:form});
+          audioAdded++;
+          continue;
+        }
         const updated = await api(url+'/sources',{method:'POST',body:form});
         added.push(updated.sources.at(-1).source_id);
       } catch (error) { uploadErrors.push(file.name+' · '+error.message); }
     }
 
     const errors = uploadErrors;
+    if (audioAdded) await refreshMusic();
     await refreshProjects(batch.id);
     await openProject(batch.id);
     uploadErrors = errors;
     if (addToTrack && added.length) addToTrack(added);
-    if (added.length) document.dispatchEvent(new CustomEvent("assets:added",{detail:added}));
-    batchProgress(added.length ? '已导入 '+added.length+' 条素材' : '没有成功导入的素材，请重新选择。');
+    batchProgress(added.length||audioAdded ? '' : '导入失败，请重新选择素材。');
   } catch (error) { busy = false; notice(error.message,true); }
-  finally { status(); }
+  finally { setLayoutLoading(false);status(); }
 }
 $('append').onclick = () => $('append-files').click();
 $('append-files').onchange = event => {

@@ -7,10 +7,14 @@ def test_landing_and_editor_are_separate(tmp_path):
     with TestClient(create_app(tmp_path)) as client:
         home = client.get('/')
         assert home.status_code == 200
+        assert '<title>逐影 · 运动集锦 AI 剪辑</title>' in home.text
         assert 'href="/workspace"' in home.text and '进入工作台' in home.text
         assert 'id="file"' not in home.text and '/static/app.js' not in home.text
         editor = client.get('/workspace')
         assert editor.status_code == 200
+        assert '<title>剪辑工作台 · 逐影</title>' in editor.text
+        assert '<title>逐影 · 素材审核</title>' in client.get('/static/review.html').text
+        assert client.get('/openapi.json').json()['info']['title'] == '逐影 · 本地剪辑工作台'
         assert 'href="/"' in editor.text and '返回首页' in editor.text
         assert 'class="hero"' not in editor.text
         for control in ('file', 'projects', 'video', 'timeline', 'export'):

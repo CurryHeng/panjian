@@ -3,13 +3,20 @@ import math
 
 
 def catch_sections(clip, speed):
-    impact = clip['catch_highlight']['impact']
+    highlight = clip['catch_highlight']
+    impact = highlight['impact']
     start, end = clip['start'], clip['end']
     if not start + 0.5 <= impact <= end - 0.5:
         raise ValueError('触盘前后各需保留至少 0.5 秒')
-    cuts = (start, impact - 0.38, impact - 0.14, impact + 0.18, impact + 0.42, end)
+    if highlight.get('slow_rate') is not None:
+        before, after = highlight['slow_before'], highlight['slow_after']
+        cuts = (start, impact - before - .16, impact - before, impact + after, impact + after + .10, end)
+        rates = (1, .65, highlight['slow_rate'], .65, 1) if highlight['slow_rate'] < 1 else (1,) * 5
+    else:
+        cuts = (start, impact - 0.38, impact - 0.14, impact + 0.18, impact + 0.42, end)
+        rates = (1, .65, .3, .65, 1)
     return [dict(start=a, end=b, speed=rate * speed)
-            for a, b, rate in zip(cuts, cuts[1:], (1, 0.65, 0.3, 0.65, 1))]
+            for a, b, rate in zip(cuts, cuts[1:], rates)]
 
 
 def speed_sections(clip):
@@ -30,7 +37,7 @@ def speed_sections(clip):
     for item in plan:
         a,b,s=item['start'],item['end'],item['speed']
         if (not all(math.isfinite(v) for v in (a,b,s)) or abs(a-cursor)>1e-5 or b<=a
-                or b>end+1e-5 or not 0.3<=s<=2 or item.get('source') not in ('detected','proxy','assumed')):
+                or b>end+1e-5 or not 0.3<=s<=2 or item.get('source') not in ('detected','proxy','assumed','manual')):
             raise ValueError('变速计划须连续覆盖片段、范围有效且含来源')
         sections.append(dict(start=a,end=b,speed=s*base,source=item['source'],reason=item.get('reason','')))
         cursor=b

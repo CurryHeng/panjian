@@ -1,46 +1,74 @@
 // Source selections are independent of the output timeline. Only apply() edits clips.
 function actionLabel(c) {
   const names={sky:'Sky',layout:'Layout'};
-  return names[c.action] || (names[c.action_hint] ? '疑似 '+names[c.action_hint] : '待确认');
+  const action=names[c.action];
+  if (action) return c.origin==='ai'&&c.possession!=='caught'&&!c.focus?'疑似 '+action:action;
+  return names[c.action_hint] ? '疑似 '+names[c.action_hint] : '待确认';
 }
 
-function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnail}) {
+function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnail, leavePicks}) {
   let pid, candidates=[], active, pending, searching=false, generating=false, epoch=0;
+  let scanKey, exclusions=new Set(), removed=new Set();
   const sources=()=>project?.sources ?? (project ? [project] : []);
   const assetId=s=>s?.source_id ?? s?.id;
   const source=id=>sources().find(s=>assetId(s)===id);
+  const videos=()=>sources().filter(s=>s.kind!=='image');
+  const included=()=>videos().filter(s=>!exclusions.has(assetId(s)));
+  const uncertain=c=>c.origin==='ai'&&!c.focus&&c.possession!=='caught';
+  const visible=()=>candidates.filter(c=>!uncertain(c)||c.checked||$('show-uncertain-picks').checked);
   const endpoint=path=>'/api/projects/'+pid+path;
   const post=(path,data)=>api(endpoint(path),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   // Match the visible order even if the second recording is marked first.
-  const selected=()=>sources().flatMap(s=>candidates.filter(c=>c.asset_id===assetId(s)&&c.checked));
+  const selected=()=>included().flatMap(s=>candidates.filter(c=>c.asset_id===assetId(s)&&c.checked)
+    .sort((a,b)=>a.source_in_ms-b.source_in_ms));
   const ms=n=>Math.round(n*1000);
   const label=actionLabel;
   const range=c=>time(c.source_in_ms/1000)+' – '+time(c.source_out_ms/1000);
-  const storeKey=()=>'panjian-picks-'+pid;
+  const storeKey=()=>'zhuying-picks-'+pid;
   const statusText=text=>{ $('draft-status').textContent=text; };
   function controls(){
-    const count=candidates.filter(c=>c.checked).length;
+    const count=selected().length;
     $('new-project').disabled=busy;
-    $('regenerate').disabled=busy||searching||!sources().length;
-    $('generate').disabled=busy||generating||!count;
-    $('generate').textContent=generating?'正在编排…':'生成剪辑草稿'+(count?' · '+count:'');
-    $('selection-info').textContent=count+'/'+candidates.length;
+    $('regenerate').disabled=busy||searching||generating||!included().length;
+    $('generate').disabled=busy||generating||searching||!count;
+    $('generate').textContent=generating?'正在剪辑…':'自动剪辑';
+    $('cancel-scan').hidden=!searching;
     $('source-range').hidden=!sourceOf();
     $('upload-audio').disabled=!project||busy;
     $('timeline').parentNode.hidden=!sourceOf();
     $('mark-tool').querySelector('.catch-builder').hidden=!sourceOf();
     $('add-pick').disabled=busy;
     $('actions').disabled=busy||searching;
-    $('regenerate').textContent=searching?'正在找片…':'重新找片';
+    $('regenerate').textContent=searching?'正在找片…':'查找高光';
     for(const input of $('picks').querySelectorAll('button,input')) input.disabled=busy;
     $('add-pick').textContent=active?'确认选区':'加入待选';
     $('clear-focus').hidden=!active?.focus;
     $('set-focus').hidden=$('candidate-kind').hidden=!active;
     $('candidate-title').textContent=active?'候选属性':'原片选区';
     $('candidate-info').textContent=sourceOf() ? sourceOf().name+(active?' · '+(active.origin==='ai'?'AI 候选':'人工补选'):' · 用导轨标记选段'):'请先导入原片';
-    $('focus-state').textContent=active ? (active.focus?'已手动定位 · 推进慢放':'待定位 · 可直接生成普通片段，或在下方标记触盘和推进中心'):'';
+    $('focus-state').textContent=active?.focus?'已手动定位':active?.reviewReason??active?.evidence??'';
     $('proposed').hidden=!pending;
     $('catch-add').hidden=!!active;
+    const ids=new Set(included().map(assetId));
+    $('uncertain-picks').hidden=!candidates.some(c=>ids.has(c.asset_id)&&uncertain(c));
+    const key=JSON.stringify([videos().map(s=>[assetId(s),s.name]),[...exclusions],busy,searching,generating]);
+    if (scanKey!==key) {
+      scanKey=key;
+      $('scan-list').replaceChildren(...videos().map(s=>{
+        const label=document.createElement('label'), input=document.createElement('input');
+        input.type='checkbox';
+        input.checked=!exclusions.has(assetId(s));
+        input.disabled=busy||searching||generating;
+        input.onchange=()=>{
+          if(input.checked) exclusions.delete(assetId(s));
+          else exclusions.add(assetId(s));
+          paint();
+          refresh();
+        };
+        label.append(input,s.name);
+        return label;
+      }));
+    }
   }
   function paint() {
     controls();
@@ -48,12 +76,12 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
       try {sessionStorage.setItem(storeKey(),JSON.stringify(candidates));}
       catch { statusText('浏览器无法暂存待选列表，刷新前请先应用并保存草稿。'); }
     }
-    $('pick-description').textContent=candidates.length?'按原片分组 · 勾选后生成草稿':'暂无候选，可从项目素材划定范围补选。';
-    document.dispatchEvent(new CustomEvent('editor:picks',{detail:candidates}));
+    const visiblePicks=visible();
+    document.dispatchEvent(new CustomEvent('editor:picks',{detail:visiblePicks}));
     const list=$('picks');
     list.replaceChildren();
-    for (const s of sources()) {
-      const rows=candidates.filter(c=>c.asset_id===assetId(s));
+    for (const s of included()) {
+      const rows=visiblePicks.filter(c=>c.asset_id===assetId(s));
       if (!rows.length) continue;
       const heading=document.createElement('h3');
       heading.textContent=s.name;
@@ -61,18 +89,35 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
       for (const c of rows) {
         const row=document.createElement('div');
         row.className='pick-row';
+        row.dataset.candidateId=c.id;
         const name=(c.origin==='ai'?'AI 候选':'人工补选')+' · '+label(c);
-        row.innerHTML='<input type="checkbox"><button><img alt="" draggable="false"><span></span></button>';
-        const [input,button]=row.children;
+        row.innerHTML='<input type="checkbox"><button><img alt="" draggable="false"><span></span></button><button type="button" class="remove-pick">移除</button>';
+        const [input,button,remove]=row.children;
         input.setAttribute('aria-label','选择 '+name+' '+range(c));
         input.checked=c.checked;
         input.disabled=busy;
-        input.onchange=()=>{ c.checked=input.checked; paint(); };
+        input.onchange=()=>{
+          c.checked=input.checked;
+          paint();
+          $('picks').querySelector('[data-candidate-id="'+CSS.escape(c.id)+'"] input')?.focus({preventScroll:true});
+        };
         button.setAttribute('aria-pressed',active===c);
         button.disabled=busy;
-        button.querySelector('span').innerHTML=name+'<small>'+range(c)+'</small><small>'+(c.focus?'已定位':'待定位')+'</small>';
+        const detail=document.createElement('small'), confidence=document.createElement('small');
+        detail.textContent=range(c);
+        confidence.textContent=c.focus?'已定位':c.reviewReason?'未自动定位':
+          c.possession==='caught'?'AI 初筛接盘':c.origin==='ai'?'控盘待确认':'待定位';
+        confidence.title=c.reviewReason??'';
+        button.lastElementChild.replaceChildren(name,detail,confidence);
         thumbnail(button.firstChild,s,(c.source_in_ms+c.source_out_ms)/2000);
-        button.onclick=()=>openSource(s,c);
+        button.onclick=()=>{
+          openSource(s,c,c.source_in_ms/1000);
+          $('picks').querySelector('[data-candidate-id="'+CSS.escape(c.id)+'"] button')?.focus({preventScroll:true});
+          document.querySelector('[data-pick="'+CSS.escape(c.id)+'"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+        };
+        remove.setAttribute('aria-label','移除 '+name+' '+range(c));
+        remove.disabled=busy||generating;
+        remove.onclick=()=>removePick(c);
         list.append(row);
       }
     }
@@ -85,12 +130,22 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
     if (project?.id!==pid) {
       epoch++;
       pid=project?.id;
+      exclusions=new Set();
+      $('show-uncertain-picks').checked=false;
       active=pending=null;
       searching=generating=false;
       $('search-state').textContent='';
       statusText('');
-      try {candidates=JSON.parse(sessionStorage.getItem(storeKey())||'[]').filter(c=>source(c.asset_id));}
+      try {candidates=JSON.parse(readZhuyingStorage(sessionStorage,storeKey())||'[]').filter(c=>source(c.asset_id));}
       catch {candidates=[];}
+      for(const c of candidates) {
+        if(c.origin==='ai'&&c.possession==null) {
+          c.possession='unknown';
+          if(!c.focus) c.checked=false;
+        }
+      }
+      try {removed=new Set(JSON.parse(readZhuyingStorage(sessionStorage,storeKey()+'-removed')||'[]'));}
+      catch {removed=new Set();}
       paint();
     }
     controls();
@@ -128,7 +183,10 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
       previewRequest++;
       previewEnd=null;
       $('video').pause();
-      $('video').currentTime=at;
+      const video=$('video'), request=previewRequest;
+      const seek=()=>{if(request===previewRequest) video.currentTime=at;};
+      if(video.readyState>=1) seek();
+      else video.addEventListener('loadedmetadata',seek,{once:true});
     }else playSource({source_id:s.source_id??null,start:+$('start').value,end:+$('end').value},'preview',1);
   }
   function changeRange(add=false){
@@ -151,6 +209,33 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
       paint();
     }
     return true;
+  }
+  function addManual(s, a, b) {
+    if (busy||generating||b-a<100) return;
+    const c={id:crypto.randomUUID(),asset_id:assetId(s),source_in_ms:a,source_out_ms:b,
+      origin:'manual',action:'unknown',checked:true};
+    candidates.push(c);
+    openSource(s,c,a/1000);
+  }
+  function trimPick(c, edge, value) {
+    const key=edge==='start'?'source_in_ms':'source_out_ms';
+    if (busy||generating||!candidates.includes(c)) return;
+    c[key]=value;
+    delete c.reviewReason;
+    if (c.focus && (c.source_in_ms+140>=c.focus.impact_ms || c.source_out_ms-180<=c.focus.impact_ms))
+      delete c.focus;
+    openSource(source(c.asset_id),c,value/1000);
+  }
+  function removePick(c) {
+    if (!c || generating || busy) return;
+    candidates=candidates.filter(item=>item!==c);
+    if(c.origin==='ai') {
+      removed.add(c.id);
+      try {sessionStorage.setItem(storeKey()+'-removed',JSON.stringify([...removed]));}
+      catch { /* The deletion still applies to this session. */ }
+    }
+    if(active===c){active=null;window.clearCatchFocus();}
+    paint();
   }
   for (const handle of document.querySelectorAll('[data-bound]')) {
     handle.onclick=e=>e.stopPropagation();
@@ -208,41 +293,65 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
     paint();
   };
   async function search(ids) {
-    if (!ids.length) return;
-    if (searching) ids=sources().map(assetId);
+    if (!ids.length || searching || generating) return;
+    if (!confirm('将所选视频的抽帧发送给阿里云百炼 Qwen 查找高光。继续？')) return;
     const token=++epoch;
+    const url=endpoint('/catch-agent/search');
     searching=true;
     controls();
     const scope=$('actions').value;
-    $('search-state').textContent='正在找片 · '+ids.length+' 条原片';
+    $('search-state').textContent='正在找片…';
     try {
-      const data=await post('/candidates',{project_id:pid,asset_ids:ids,actions:scope==='both'?['sky','layout']:[scope]});
-      if(token!==epoch) return;
-      if(data.project_id!==pid) throw new Error('找片返回的项目不一致');
-      if (!Array.isArray(data.candidates) || data.candidates.some(c=>!source(c.asset_id) ||
-          !Number.isInteger(c.source_in_ms) || !Number.isInteger(c.source_out_ms) ||
-          c.source_in_ms<0 || c.source_out_ms<=c.source_in_ms || c.source_out_ms>ms(source(c.asset_id).duration)))
-        throw new Error('候选素材或时间范围无效，已保留上次选择');
+      await post('/catch-agent/search',{asset_ids:ids,kind:scope,provider:'qwen'});
+      let data;
+      do {
+        await new Promise(resolve=>setTimeout(resolve,850));
+        if(token!==epoch) return;
+        data=await api(url);
+        if(token!==epoch) return;
+        if(data.asset_index) $('search-state').textContent='正在分析 '+data.asset_index+'/'+data.asset_count+
+          ' · '+data.asset_done+'/'+data.asset_total;
+      } while(data.status==='running');
+      if(data.status==='failed') throw new Error(data.error);
       const keep=new Map(candidates.map(c=>[c.id,c]));
-      candidates=candidates.filter(c=>c.origin==='manual'||!ids.includes(c.asset_id));
-      for (const c of data.candidates) {
-        if(!source(c.asset_id))continue;
+      const found=[];
+      for (const item of data.candidates) {
+        const s=source(item.asset_id);
+        if(!s||!ids.includes(item.asset_id)) continue;
+        const c={id:item.asset_id+':'+item.kind+':'+item.contact_ms,asset_id:item.asset_id,
+          source_in_ms:item.start_ms,source_out_ms:item.end_ms,origin:'ai',action:item.kind,
+          hint_ms:item.contact_ms,evidence:item.evidence,possession:item.possession,
+          checked:item.possession==='caught'};
+        if(removed.has(c.id) || c.source_in_ms<0 || c.source_out_ms<=c.source_in_ms ||
+           c.source_out_ms>ms(s.duration)) continue;
         const old=keep.get(c.id);
-        candidates.push(old?Object.assign(old,{peak_ms:c.peak_ms,hint_ms:c.hint_ms,action_hint:c.action_hint}):{...c,checked:false});
+        if(old){
+          old.possession=c.possession;
+          old.evidence=c.evidence;
+        }
+        found.push(old??c);
       }
-      for(const old of keep.values()){
-        if((old.checked||old===active)&&source(old.asset_id)&&!candidates.includes(old)) candidates.push(old);
-      }
-      const requested=scope==='both'?'Sky / Layout':scope==='sky'?'Sky':'Layout';
-      const status=data.candidates.length?'找到 '+data.candidates.length+' 个候选':'未找到候选，可人工补选';
-      $('search-state').textContent=status+(data.mode==='local_motion'?' · '+requested+' 需人工确认':'');
+      const incomplete=data.status==='cancelled'||data.failures.length;
+      candidates=candidates.filter(c=>c.origin==='manual'||!ids.includes(c.asset_id)||
+        (incomplete&&!found.some(item=>item.id===c.id)));
+      candidates.push(...found);
+      if (!candidates.includes(active)) active=null;
+      $('search-state').textContent=data.status==='cancelled'?'扫描已停止，已保留结果。':
+        data.failures.length?'部分画面分析失败。'+data.failures[0].error:
+        found.length?'':'暂无匹配片段，可在人工轨补选。';
+      if(data.status==='completed'&&!data.failures.length&&found.length&&!found.some(c=>c.checked))
+        $('search-state').textContent='找到待确认动作。可打开「显示待确认」查看，或在人工轨补选。';
       paint();
     } catch(err) {
       if(token===epoch) $('search-state').textContent=err.message+' · 请在待选页重试';
     } finally { if(token===epoch){ searching=false; controls(); } }
   }
-  $('regenerate').onclick=()=>search(sources().map(assetId));
-  document.addEventListener('assets:added',e=>search(e.detail));
+  $('regenerate').onclick=()=>search(included().map(assetId));
+  $('show-uncertain-picks').onchange=paint;
+  $('cancel-scan').onclick=async()=>{
+    try {await post('/catch-agent/cancel',{});}
+    catch(err){$('search-state').textContent=err.message;}
+  };
   document.addEventListener('editor:loaded',()=>{
     active=pending=null;
     candidates=candidates.filter(c=>source(c.asset_id));
@@ -268,7 +377,9 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
     library.classList.remove('dropping');
     window.importAssets([...e.dataTransfer.files]);
   });
-  const snapshot=()=>JSON.stringify([pid,project.revision??0,clips,manualSelections(),readMix(),selected()]);
+  const submitted=()=>selected().map(({id,asset_id,source_in_ms,source_out_ms,origin,action,focus,hint_ms})=>
+    ({id,asset_id,source_in_ms,source_out_ms,origin,action,focus,hint_ms}));
+  const snapshot=()=>JSON.stringify([pid,project.revision??0,clips,manualSelections(),readMix(),submitted()]);
   const media=()=>[...sources().map(s=>({id:assetId(s),kind:'video',duration_ms:ms(s.duration)})),
     ...musicTracks.map(s=>({id:s.id,kind:'audio',duration_ms:ms(s.duration)}))];
   function valid(token,version) {
@@ -289,31 +400,45 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
     if (append && incoming.some(c=>clips.some(old=>old.id===c.id)))
       throw new Error('草稿片段 ID 与已有片段冲突，请重新生成。');
     if(append && clips.length) result.cuts.push({left:clips.at(-1).id,right:incoming[0].id,override:'cut'});
-    for(const row of result.cuts) manualTransitions.set(pairKey(row.left,row.right),row.override);
+    for(const row of result.cuts) manualTransitions.set(pairKey(row.left,row.right),{override:row.override});
     clips=append?[...clips,...incoming]:incoming;
     if(result.music && !append && !readMix().music_id){project.mix=result.music;restoreMix();}
     pending=active=null;
     dirty=true;
     resetBeats();
     render();
+    leavePicks();
     choose(start);
-    statusText('已载入 '+incoming.length+' 段，可继续剪辑并保存。');
+    if(draft.results?.some(row=>row.status==='needs_location'))
+      notice('所有已选片段已入轨。部分片段定位证据不足，保留原速和原构图。');
     paint();
   }
   $('generate').onclick=async()=>{
     if (!pid||generating||busy||!selected().length) return;
     if (active?.checked && !changeRange(true)) return;
+    if (!confirm('将已选片段的抽帧发送给阿里云百炼 Qwen 定位接盘人，用于推进和慢放。所有已选片段都会入轨。继续？')) return;
     if (mixTransport.auditioning) preview('mix');
     const token=snapshot(), owner=pid;
     generating=true;
     pending=null;
     controls();
-    statusText('正在根据选区编排草稿…');
+    statusText('正在定位接盘动作并编排已选片段…');
     try {
       const draft=await post('/drafts',{schema_version:1,project_id:pid,base_revision:project.revision??0,
-        assets:media(),candidates:selected().map(({checked,...c})=>c)});
+        provider:'qwen',candidates:submitted()});
       if (owner!==pid) return;
       valid(token,draft.base_revision);
+      for(const result of draft.results) {
+        const candidate=candidates.find(c=>c.id===result.candidate_id);
+        if(!candidate)continue;
+        if(result.status==='needs_location') candidate.reviewReason=result.reason;
+        else delete candidate.reviewReason;
+      }
+      paint();
+      if(!draft.timeline.tracks.some(track=>track.clips.length)) {
+        statusText('未生成有效时间轴，请检查选区后重试。');
+        return;
+      }
       const result=loadDraft(draft,pid,project.revision??0,media());
       const proposal={draft,token};
       if (!clips.length && !readMix().music_id) await apply(proposal,false);
@@ -352,5 +477,6 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
     catch(err){statusText(err.message);}
   };
   $('discard-draft').onclick=()=>{if(mixTransport.auditioning) preview('mix');pending=null;controls();statusText('已保留原有剪辑。');};
-  return {syncProject,openSource,get picks(){return candidates;}};
+  return {syncProject,openSource,addManual,trimPick,removePick,included,
+    get active(){return active;},get picks(){return visible();},get generating(){return generating;}};
 }
