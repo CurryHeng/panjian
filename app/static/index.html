@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>剪辑工作台 · 逐影</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/css/editor.css?v=20261219-4"><link rel="stylesheet" href="/static/css/studio.css?v=3"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>剪辑工作台 · 逐影</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/css/editor.css?v=20261219-4"><link rel="stylesheet" href="/static/css/studio.css?v=4"></head>
 <body class="editor">
 <header class="topbar">
   <a class="brand" href="/" title="返回首页" aria-label="逐影 · 返回首页"><b>逐影</b><small>ZHUYING</small></a>
@@ -61,6 +61,13 @@
       <button type="button" data-asset-kind="image" aria-pressed="false">图片</button>
     </div>
     <div id="asset-list"></div>
+    <fieldset id="mix-volume" hidden disabled>
+      <legend id="volume-track"></legend>
+      <div class="mix-grid">
+        <label for="music-volume">音乐音量 <output id="music-volume-value" for="music-volume">70%</output><input id="music-volume" type="range" min="0" max="100" value="70"></label>
+        <label for="original-volume">现场原声 <output id="original-volume-value" for="original-volume">35%</output><input id="original-volume" type="range" min="0" max="100" value="35"></label>
+      </div>
+    </fieldset>
     <div id="metadata"></div>
     <section id="source-tools" aria-label="项目素材" hidden>
   <label for="sources">原片</label><select id="sources"></select>
@@ -178,8 +185,6 @@
       <div class="mix-grid">
         <label>音乐起点（秒）<input id="music-start" type="number" min="0" step="0.001" value="0"></label>
         <button id="music-mark" class="button secondary" type="button">使用试听位置</button>
-        <label>音乐音量 <output id="music-volume-value">70%</output><input id="music-volume" type="range" min="0" max="100" value="70"></label>
-        <label>现场原声 <output id="original-volume-value">35%</output><input id="original-volume" type="range" min="0" max="100" value="35"></label>
         <label>音乐淡入（秒）<input id="music-fade-in" type="number" min="0" max="10" step="0.1" value="0.5"></label>
         <label>音乐淡出（秒）<input id="music-fade-out" type="number" min="0" max="10" step="0.1" value="1.5"></label>
       </div>
@@ -240,11 +245,11 @@
 <div id="notice" role="status" aria-live="polite"></div>
 </main>
 <script src="/static/storage.js"></script>
-<script src="/static/transitions.js?v=2"></script><script src="/static/app.js?v=20261220-4"></script><script src="/static/batch.js?v=20261220-1"></script><script src="/static/catch-highlight.js?v=20261220-1"></script><script src="/static/mix-preview.js?v=20261220-2"></script>
+<script src="/static/transitions.js?v=2"></script><script src="/static/app.js?v=20261220-4"></script><script src="/static/batch.js?v=20261220-1"></script><script src="/static/catch-highlight.js?v=20261220-1"></script><script src="/static/mix-preview.js?v=20261221-1"></script>
 <script src="/static/editor-model.js?v=20261220-2"></script>
 <script src="/static/draft-loader.js?v=20261220-1"></script>
 <script src="/static/workflow.js?v=20261220-5"></script>
 <script src="/static/editor-layout.js?v=20261219-5"></script>
 <script src="/static/studio.js?v=3"></script>
-<script src="/static/editor.js?v=20261220-3"></script>
+<script src="/static/editor.js?v=20261221-1"></script>
 </body></html>

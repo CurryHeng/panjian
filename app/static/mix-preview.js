@@ -289,7 +289,7 @@
   for (const media of [$('video'),$('music-preview'),$('result'),$('quality-video')]) media.addEventListener('play',() => { if (active) pause('已切换到其他播放器，混剪预览暂停。'); });
   document.addEventListener('input',event => {
     if (event.target === slider) return;
-    if (event.target.closest('#clips, #mix-fields') || event.target.id === 'music-select') reset('设置已变化，请重新播放混剪预览。');
+    if (event.target.closest('#clips, #mix-fields, #mix-volume') || event.target.id === 'music-select') reset('设置已变化，请重新播放混剪预览。');
   });
   document.addEventListener('click',event => {
     if (event.target.closest('[data-action], #beat-apply, #beat-undo, #music-mark, #add')) reset('选段或设置已变化，请重新播放混剪预览。');

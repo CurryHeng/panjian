@@ -437,7 +437,18 @@
 
     });
   }
-  $('soundtrack').onclick = () => inspect('music');
+  function revealVolume() {
+    if (!$('music-select').value) return;
+    if ($('asset-panel').hidden) showAssets(true);
+    if (innerWidth<=960 && !sidebar.classList.contains('expanded')) $('toggle-assets').click();
+    if (mediaFilter!=='audio' && mediaFilter!=='all') document.querySelector('[data-asset-kind=audio]').click();
+    $('mix-volume').scrollIntoView({block:'nearest'});
+  }
+  $('music-select').addEventListener('change',revealVolume);
+  $('soundtrack').onclick = () => {
+    inspect('music');
+    revealVolume();
+  };
   $('draft-indicator').onclick=()=>transport.seek(position);
   $('play-sequence').onclick = () => {
     if(preselect) {
@@ -467,6 +478,16 @@
   function library() {
     const sources = project?.sources ?? (project ? [project] : []);
     const tracks=musicTracks.filter(t=>t.id.startsWith('upload-'));
+    const trackId=$('music-select').value;
+    const selectedTrack=musicTracks.find(t=>t.id===trackId);
+    const volume=$('mix-volume');
+    volume.disabled=$('mix-fields').disabled;
+    volume.hidden=!selectedTrack || !['all','audio'].includes(mediaFilter);
+    if (volume.dataset.track!==trackId) {
+      volume.dataset.track=trackId;
+      $('volume-track').textContent=selectedTrack?.name??'';
+      for (const card of all('.audio-asset')) card.setAttribute('aria-pressed',card.dataset.track===trackId);
+    }
     const key = JSON.stringify([project?.id,activeSource,busy,mediaFilter,sources.map(s=>[s.source_id,s.status]),tracks.map(t=>t.id)]);
     if (lastLibrary === key) return;
     lastLibrary = key;
@@ -504,6 +525,8 @@
       for(const track of tracks) {
         const card=document.createElement('button');
         card.className='audio-asset';
+        card.dataset.track=track.id;
+        card.setAttribute('aria-pressed',track.id===trackId);
         card.textContent=track.name;
         card.title='用作配乐 · '+time(track.duration);
         card.disabled=busy||!project;

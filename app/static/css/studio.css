@@ -88,7 +88,13 @@
 .asset-filters button{padding:5px 10px;color:var(--muted);background:transparent;border:0;border-bottom:2px solid transparent}
 .asset-filters button[aria-pressed=true]{color:var(--text);border-color:var(--lime)}
 #asset-list .audio-asset{align-items:end;min-width:0;overflow-wrap:anywhere;min-height:72px;background:var(--panel-2);border:1px solid var(--line)}
+#asset-list .audio-asset[aria-pressed=true]{border-color:var(--lime)}
+#mix-volume{margin:14px 0 0;padding:10px 0 0;min-width:0;border:0;border-top:1px solid var(--line);scroll-margin-bottom:12px}
+#volume-track{max-width:100%;padding:0 10px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:800}
+#mix-volume .mix-grid{grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr));gap:8px 20px}
+#mix-volume input{margin:6px 0 0;cursor:pointer}
 .editor #source-tools:not([hidden]){padding-block:12px}
+#asset-panel:has([data-asset-kind=audio][aria-pressed=true]) #source-tools{display:none}
 #scan-assets{margin:12px 0;border:1px solid var(--line);padding:6px 8px}
 #scan-assets legend{font-size:12px;color:var(--muted)}
 #scan-list{display:grid;gap:3px;max-height:106px;overflow:auto}
