@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>剪辑工作台 · 逐影</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/css/editor.css?v=20261219-4"><link rel="stylesheet" href="/static/css/studio.css?v=3"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>剪辑工作台 · 逐影</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/css/editor.css?v=20261219-4"><link rel="stylesheet" href="/static/css/studio.css?v=6"></head>
 <body class="editor">
 <header class="topbar">
   <a class="brand" href="/" title="返回首页" aria-label="逐影 · 返回首页"><b>逐影</b><small>ZHUYING</small></a>
@@ -20,7 +20,7 @@
       <button id="show-assets" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M2 5h8l2 3h10v12H2zM2 10h20"/></svg>素材</button>
       <button id="show-picks"><svg viewBox="0 0 24 24"><path d="M10 3Q10 13 1 13Q10 13 10 22Q10 13 19 13Q10 13 10 3ZM18 1v8M14 5h8"/></svg>AI 选片</button>
       <button id="show-audio" hidden>已导入音频</button>
-      <button id="show-music">配乐</button>
+      <button id="show-music" hidden>配乐</button>
       <button id="show-cuts">转场</button>
       <button id="show-speed">变速</button>
     </div>
@@ -61,6 +61,35 @@
       <button type="button" data-asset-kind="image" aria-pressed="false">图片</button>
     </div>
     <div id="asset-list"></div>
+    <fieldset id="mix-volume" aria-labelledby="volume-track" hidden disabled>
+      <div class="section-heading">
+        <strong id="volume-track"></strong>
+        <button id="remove-music" type="button" class="text-button" title="从音轨移除，保留音频素材">移除配乐</button>
+      </div>
+      <div class="mix-grid">
+        <label for="music-volume">音乐音量 <output id="music-volume-value" for="music-volume">70%</output><input id="music-volume" type="range" min="0" max="100" value="70"></label>
+        <label for="original-volume">现场原声 <output id="original-volume-value" for="original-volume">35%</output><input id="original-volume" type="range" min="0" max="100" value="35"></label>
+      </div>
+      <div class="mix-grid">
+        <label>音乐淡入（秒）<input id="music-fade-in" type="number" min="0" max="10" step="0.1" value="0.5"></label>
+        <label>音乐淡出（秒）<input id="music-fade-out" type="number" min="0" max="10" step="0.1" value="1.5"></label>
+      </div>
+    </fieldset>
+    <!-- Timeline editing and project restore share these form values. -->
+    <div hidden>
+      <select id="music-select"><option value=""></option></select>
+      <input id="music-file" type="file" accept=".mp3,.wav,.m4a,.aac,.flac,.ogg">
+      <fieldset id="mix-fields" disabled>
+        <input id="music-offset" type="number" min="0" step="0.001" value="0" required>
+        <input id="music-length" type="number" min="0.001" step="0.001" required>
+        <input id="music-start" type="number" min="0" step="0.001" value="0">
+        <input id="music-loop" type="checkbox">
+      </fieldset>
+      <audio id="music-preview" preload="none" hidden></audio>
+      <span id="music-info"></span><button id="music-mark" type="button"></button>
+      <button id="beat-analyze" type="button"></button><button id="beat-apply" type="button"></button>
+      <button id="beat-undo" type="button"></button><span id="beat-info"></span>
+    </div>
     <div id="metadata"></div>
     <section id="source-tools" aria-label="项目素材" hidden>
   <label for="sources">原片</label><select id="sources"></select>
@@ -120,7 +149,7 @@
   <aside class="inspector" id="inspector-panel">
     <div class="tabs tools">
       <button data-tool="idea">AI 思路</button><button data-tool="shot">片段</button><button data-tool="mark">参数</button>
-      <button data-tool="music">配乐</button><button data-tool="download" hidden>下载</button>
+      <button data-tool="download" hidden>下载</button>
     </div>
     <div class="tool-body">
       <section id="idea-tool" hidden><h2>AI 剪辑思路</h2><div id="idea-summary"></div><div id="idea-list"></div></section>
@@ -166,28 +195,6 @@
     <p id="catch-status" class="hint" role="status">定位触盘帧，在素材画面点选球员和飞盘之间的位置。</p>
   </section></details>
   </div>
-      <div id="music-tool" hidden><section class="music-panel" aria-labelledby="music-heading">
-    <div class="section-heading"><h2 id="music-heading">音乐与现场声</h2><span>配乐混剪</span></div>
-    <label for="music-select">背景音乐</label>
-    <select id="music-select"><option value="">不添加背景音乐</option></select>
-    <div class="music-upload"><label for="music-file">上传其他音乐</label><input id="music-file" type="file" accept=".mp3,.wav,.m4a,.aac,.flac,.ogg"><small>支持 MP3 / WAV 等，最大 100 MiB</small></div>
-    <audio id="music-preview" controls preload="metadata" aria-label="背景音乐试听" hidden></audio>
-    <p id="music-info" class="hint">选择音乐后，可试听并调整起点。导出时音乐不足会循环播放。</p>
-    <fieldset id="mix-fields" disabled>
-      <legend>配乐设置</legend>
-      <div class="mix-grid">
-        <label>音乐起点（秒）<input id="music-start" type="number" min="0" step="0.001" value="0"></label>
-        <button id="music-mark" class="button secondary" type="button">使用试听位置</button>
-        <label>音乐音量 <output id="music-volume-value">70%</output><input id="music-volume" type="range" min="0" max="100" value="70"></label>
-        <label>现场原声 <output id="original-volume-value">35%</output><input id="original-volume" type="range" min="0" max="100" value="35"></label>
-        <label>音乐淡入（秒）<input id="music-fade-in" type="number" min="0" max="10" step="0.1" value="0.5"></label>
-        <label>音乐淡出（秒）<input id="music-fade-out" type="number" min="0" max="10" step="0.1" value="1.5"></label>
-      </div>
-    </fieldset>
-    <div class="clip-actions"><button id="beat-analyze" type="button">分析卡点建议</button><button id="beat-apply" type="button" disabled>应用建议</button><button id="beat-undo" type="button" disabled>撤销应用</button></div>
-    <p id="beat-info" class="hint" aria-live="polite">分析音乐重音，建议以小幅变速对齐切点。保留动作范围，应用后请观看成片确认。</p>
-    <p class="hint">上方试听仅播放背景音乐；「混剪预览」可同时查看变速画面、配乐与现场声。</p>
-  </section></div>
       <div id="download-tool" hidden><h2>导出记录</h2>
         <p id="download-hint" class="hint">导出集锦后可在这里下载。</p>
         <div id="downloads"></div>
@@ -231,7 +238,12 @@
         <div id="marks"></div>
         <div id="shots"></div>
         <div id="effects"></div>
-        <button id="soundtrack">选择背景音乐</button>
+        <button id="soundtrack" type="button">
+          <canvas id="music-wave" aria-hidden="true"></canvas>
+          <span id="music-caption"></span>
+          <i data-trim="left" title="拖动修剪音乐入点"></i>
+          <i data-trim="right" title="拖动修剪音乐出点"></i>
+        </button>
         <div id="needle" aria-hidden="true"></div>
       </div>
     </div>
@@ -240,11 +252,12 @@
 <div id="notice" role="status" aria-live="polite"></div>
 </main>
 <script src="/static/storage.js"></script>
-<script src="/static/transitions.js?v=2"></script><script src="/static/app.js?v=20261220-4"></script><script src="/static/batch.js?v=20261220-1"></script><script src="/static/catch-highlight.js?v=20261220-1"></script><script src="/static/mix-preview.js?v=20261220-2"></script>
+<script src="/static/transitions.js?v=2"></script><script src="/static/app.js?v=20261221-1"></script><script src="/static/batch.js?v=20261220-1"></script><script src="/static/catch-highlight.js?v=20261220-1"></script><script src="/static/mix-preview.js?v=20261221-2"></script>
 <script src="/static/editor-model.js?v=20261220-2"></script>
 <script src="/static/draft-loader.js?v=20261220-1"></script>
 <script src="/static/workflow.js?v=20261220-5"></script>
 <script src="/static/editor-layout.js?v=20261219-5"></script>
-<script src="/static/studio.js?v=3"></script>
-<script src="/static/editor.js?v=20261220-3"></script>
+<script src="/static/studio.js?v=4"></script>
+<script src="/static/music-clip.js?v=1"></script>
+<script src="/static/editor.js?v=20261221-3"></script>
 </body></html>

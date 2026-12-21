@@ -239,6 +239,24 @@ def probe_audio(path):
     return {'duration': value}
 
 
+def music_waveform(path):
+    """Downsample peak levels in FFmpeg without loading decoded tracks into memory."""
+    duration = probe_audio(path)['duration']
+    block = max(80, math.ceil(duration * 8000 / 24000))
+    filters = (f'aresample=8000,asetnsamples=n={block},'
+               'astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=Peak_level,'
+               'ametadata=print:key=lavfi.astats.Overall.Peak_level:file=-')
+    result = subprocess.run(
+        [imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-v', 'error', '-i', str(path),
+         '-vn', '-af', filters, '-f', 'null', '-'], capture_output=True, timeout=60,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    peaks = [round(min(1, 10 ** (float(line.split(b'=')[1]) / 20)), 4)
+             for line in result.stdout.splitlines() if line.startswith(b'lavfi.astats.Overall.Peak_level=')]
+    if result.returncode or not peaks:
+        raise ValueError('无法读取音频波形')
+    return {'step': block / 8000, 'peaks': peaks}
+
+
 def mix_music(video, music, settings, directory):
     """Mix into a new file; use encoded duration so fades end with the picture."""
     duration = probe(video)['duration']
@@ -247,22 +265,28 @@ def mix_music(video, music, settings, directory):
         has_audio = bool(next(reader).get('audio_codec'))
     finally:
         reader.close()
-    fade_in = min(settings['fade_in'], duration / 2)
-    fade_out = min(settings['fade_out'], duration / 2)
-    bg = (f"[1:a:0]atrim=duration={duration},asetpts=PTS-STARTPTS,"
-          f"volume={settings['music_volume']}")
+    offset = min(settings.get('timeline_start') or 0, duration)
+    length = min(settings.get('duration') or duration, duration - offset)
+    fade_in = min(settings['fade_in'], length / 2)
+    fade_out = min(settings['fade_out'], length / 2)
+    # Seeking a looped input can leave gaps in its timestamps at each wrap.
+    # Count decoded samples so the trim and fades end at the requested frame.
+    bg = (f"[1:a:0]aresample=48000,asetpts=N/SR/TB,atrim=end_sample={max(1, round(length*48000))},"
+          f"volume={settings['music_volume'] if length else 0}")
     if fade_in:
-        bg += f',afade=t=in:st=0:d={fade_in}'
+        bg += f',afade=t=in:st=0:d={fade_in:.6f}'
     if fade_out:
-        bg += f',afade=t=out:st={duration-fade_out}:d={fade_out}'
-    graph = bg + '[bg];'
+        bg += f',afade=t=out:st={length-fade_out:.6f}:d={fade_out:.6f}'
+    graph = bg + f',adelay={round(offset*1000)}:all=1,apad=whole_dur={duration}[bg];'
     if has_audio:
         graph += (f"[0:a:0]volume={settings['original_volume']}[original];"
                   '[original][bg]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95:latency=1[a]')
     else:
         graph += '[bg]alimiter=limit=0.95:latency=1[a]'
     mixed = Path(directory) / 'mixed.mp4'
-    run_ffmpeg(['-y', '-i', video, '-stream_loop', '-1', '-ss', settings['start'],
+    # Projects saved before clip editing looped their music to the end of the video.
+    loop = ['-stream_loop', '-1'] if settings.get('loop') or settings.get('duration') is None else []
+    run_ffmpeg(['-y', '-i', video, *loop, '-ss', settings['start'],
                 '-i', music, '-filter_complex', graph, '-map', '0:v:0', '-map', '[a]',
                 '-c:v', 'copy', '-c:a', 'aac', '-ar', '48000', '-ac', '2',
                 '-t', duration, '-movflags', '+faststart', mixed])

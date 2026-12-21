@@ -1,5 +1,5 @@
 // Controls are adapters for the same clip, transition and music fields used by export.
-function setupStudio({index,choose,inspect,renderAudio,speedTime,updateSpeed}) {
+function setupStudio({index,choose,renderAudio,speedTime,updateSpeed}) {
   const icons={
     split:['分割','M9 4H4V20H9M15 4H20V20H15M12 2V22'],
     snapshot:['截取当前画面 PNG','M3 7H7L9 4H15L17 7H21V20H3ZM16 13A4 4 0 1 1 8 13A4 4 0 1 1 16 13'],
@@ -61,7 +61,6 @@ function setupStudio({index,choose,inspect,renderAudio,speedTime,updateSpeed}) {
     if(!presets.hidden) drawPresets();
     else {
       $('upload-audio').hidden=tab==='music';
-      inspect('music');
       renderAudio();
     }
   }

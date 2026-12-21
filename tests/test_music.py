@@ -108,6 +108,34 @@ def test_music_export_loops_and_preserves_duration(tmp_path, media, silent):
         assert (output.parent / job['music_file']).exists()
 
 
+@pytest.mark.parametrize('loop,length', [(False, 0.5), (True, 1.0)])
+def test_music_clip_window_and_waveform(tmp_path, media, loop, length):
+    root = tmp_path / 'data'
+    with TestClient(create_app(root)) as client:
+        p, music = import_files(client, media)
+        url = f"/api/projects/{p['id']}"
+        clips = [dict(id='a', start=0, end=2)]
+        mix = dict(music_id=music['id'], start=0.1, timeline_start=0.8, duration=length, loop=loop,
+                   original_volume=0, music_volume=1, fade_in=0, fade_out=0)
+        for invalid in (dict(timeline_start=-1), dict(duration=0), dict(duration=0.65, loop=False)):
+            assert client.put(url+'/clips', json=dict(clips=clips, mix={**mix, **invalid})).status_code == 422
+        saved = client.put(url+'/clips', json=dict(clips=clips, mix=mix))
+        assert saved.status_code == 200, saved.text
+        assert client.get(url).json()['mix'] == mix
+        peaks = client.get(f"/api/music/{music['id']}/waveform").json()['peaks']
+        assert len(peaks) > 10 and 0 < max(peaks) <= 1
+        job = wait_job(client, client.post(url+'/exports').json())
+        output = root / 'exports' / job['id'] / 'highlight.mp4'
+        samples = np.frombuffer(ffmpeg('-i', output, '-vn', '-ac', '1', '-ar', '8000',
+                                      '-f', 'f32le', '-').stdout, dtype=np.float32)
+        assert len(samples) >= 15500
+        assert np.max(abs(samples[:6000])) < 0.002
+        assert np.max(abs(samples[7200:9600])) > 0.04
+        if loop:
+            assert np.max(abs(samples[12400:13600])) > 0.04
+        assert np.max(abs(samples[round((0.85+length)*8000):])) < 0.002
+
+
 def test_original_audio_gain_and_fades(tmp_path, media):
     from app.media import mix_music
     video, music = media

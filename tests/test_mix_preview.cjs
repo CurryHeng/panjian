@@ -36,6 +36,33 @@ test('old clips default to original speed, invalid timings and speeds are reject
   assert.equal(planClips([{start:1,end:3}])[0].outputEnd,2);
   for (const c of [{start:0,end:0},{start:-1,end:1},{start:0,end:1,speed:0},{start:0,end:1,speed:2.1},{start:0,end:Infinity},{start:0,end:1,speed:NaN}]) assert.throws(()=>planClips([c]));
 });
+test('music trim preserves the opposite edge and move preserves both source points',()=>{
+  const {editMusicClip}=require('../app/static/music-clip.js');
+  const clip={timeline_start:2,start:1,duration:4};
+  assert.deepEqual(editMusicClip(clip,'move',1.23,8),{...clip,timeline_start:3.23});
+  assert.deepEqual(editMusicClip(clip,'move',-5,8),{...clip,timeline_start:0});
+  const cut=editMusicClip(clip,'left',1.5,8);
+  assert.deepEqual(cut,{timeline_start:3.5,start:2.5,duration:2.5});
+  assert.deepEqual(editMusicClip(cut,'left',-1.5,8),clip);
+  assert.deepEqual(editMusicClip(clip,'left',-10,8),{timeline_start:1,start:0,duration:5});
+  assert.deepEqual(editMusicClip(clip,'right',9,8),{...clip,duration:7});
+  assert.deepEqual(editMusicClip(clip,'right',-9,8),{...clip,duration:0.1});
+});
+test('moving and trimming an existing loop keeps the repeated audio',()=>{
+  const {editMusicClip}=require('../app/static/music-clip.js');
+  const clip={timeline_start:0,start:.3,duration:6};
+  assert.deepEqual(editMusicClip(clip,'move',2,1,true),{...clip,timeline_start:2});
+  const cut=editMusicClip(clip,'left',2.9,1,true);
+  assert.deepEqual(cut,{timeline_start:2.9,start:.2,duration:3.1});
+  assert.deepEqual(editMusicClip(cut,'left',-2.9,1,true),clip);
+});
+test('music and fades only play inside the placed interval',()=>{
+  const mix={timeline_start:2,duration:3,fade_in:1,fade_out:1,music_volume:1};
+  for(const [t,v] of [[1,0],[2,0],[2.5,.5],[3,1],[4.5,.5],[5,0],[6,0]]) near(musicGain(t,9,mix),v);
+  near(musicGain(1,9,{...mix,fade_in:0}),0);
+  near(musicGain(4.5,9,{...mix,fade_out:0}),1);
+  near(musicGain(5,9,{...mix,fade_out:0}),0);
+});
 test('music starts at offset, loops from the beginning and stays at original tempo',() => {
   near(musicPosition(0,9,10),9); near(musicPosition(1,9,10),0);
   near(musicPosition(23,9,10),2);

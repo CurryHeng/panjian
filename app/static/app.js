@@ -340,6 +340,9 @@ let musicTracks = [];
 function readMix() {
   if (!$('music-select').value) return {music_id:null,start:0,music_volume:0.7,original_volume:0.35,fade_in:0.5,fade_out:1.5};
   return {music_id: $('music-select').value,
+    timeline_start: Number($('music-offset').value),
+    duration: Number($('music-length').value),
+    loop: $('music-loop').checked,
     start: Number($('music-start').value),
     music_volume: Number($('music-volume').value) / 100,
     original_volume: Number($('original-volume').value) / 100,
@@ -371,6 +374,12 @@ function restoreMix() {
     $('music-select').add(option);
   }
   $('music-select').value = mix.music_id || '';
+  $('music-offset').value = mix.timeline_start ?? 0;
+  const track = musicTracks.find(m => m.id === mix.music_id);
+  // Freeze the original video-length mix when opening a project from before clip editing.
+  const length = mix.duration ?? (pictureDuration() || track?.duration || 0);
+  $('music-length').value = length.toFixed(3);
+  $('music-loop').checked = mix.loop ?? (mix.duration == null && mix.start + length > track?.duration);
   $('music-start').value = mix.start;
   $('music-volume').value = Math.round(mix.music_volume * 100);
   $('original-volume').value = Math.round(mix.original_volume * 100);
@@ -385,8 +394,8 @@ function updateMusicPreview() {
   audio.hidden = !track;
   if (track) {
     if (audio.getAttribute('src') !== track.url) audio.src = track.url;
-    $('music-start').max = Math.max(0, track.duration - 0.01);
-    $('music-info').textContent = `音乐时长 ${time(track.duration)}。从指定起点播放，不足成片长度时从音乐开头循环。`;
+    $('music-start').max = Math.max(0, track.duration - 0.001).toFixed(3);
+    $('music-info').textContent = `音乐时长 ${time(track.duration)}。拖动音轨移动片段，拖动两端修剪。仅导出视频范围内的声音。`;
     seekMusic();
   } else {
     audio.removeAttribute('src'); audio.load();
@@ -406,17 +415,39 @@ function validateMusicFields() {
     if (!$(id).value.trim() || !$(id).checkValidity()) throw new Error('请检查音乐起点和淡入淡出时长');
   }
   if (Number($('music-start').value) >= track.duration) throw new Error('音乐起点必须小于音乐时长');
+  const mix = readMix();
+  if (!$('music-offset').checkValidity() || !$('music-length').checkValidity() ||
+      (!mix.loop && mix.start + mix.duration > track.duration + 1e-6)) throw new Error('请检查音乐位置和片段时长，不能超出音频素材范围');
+}
+function pictureDuration() {
+  return clips.reduce((sum,c) => sum + editedClipDuration(c),0)
+    - transitionRows().reduce((sum,t) => sum + t.duration,0);
+}
+function newMusicClip() {
+  const track = musicTracks.find(m => m.id === $('music-select').value);
+  const duration = pictureDuration();
+  $('music-loop').checked = false;
+  $('music-offset').value = 0;
+  $('music-length').value = track ? Math.min(track.duration, duration>0 ? duration : track.duration).toFixed(3) : '';
+}
+function limitMusicLength() {
+  const mix = readMix(), track = musicTracks.find(m => m.id === mix.music_id);
+  if (!mix.loop && track && mix.duration && mix.start < track.duration && mix.start + mix.duration > track.duration)
+    $('music-length').value = (track.duration - mix.start).toFixed(3);
 }
 $('music-preview').addEventListener('loadedmetadata', seekMusic);
 $('music-preview').addEventListener('error', () => { if (!$('music-preview').hidden) notice('音乐无法试听，请重新选择可播放的音频', true); });
 $('music-select').addEventListener('change', () => {
+  newMusicClip();
   $('music-start').value = 0; dirty = true; updateMusicPreview(); status();
 });
-for (const id of ['music-start','music-volume','original-volume','music-fade-in','music-fade-out']) {
+for (const id of ['music-start','music-offset','music-length','music-volume','original-volume','music-fade-in','music-fade-out']) {
   $(id).addEventListener('input', () => { dirty = true; musicLabels(); status(); });
 }
 $('music-start').addEventListener('change', seekMusic);
-$('music-mark').onclick = () => { $('music-start').value = $('music-preview').currentTime.toFixed(2); dirty = true; status(); };
+$('music-loop').addEventListener('change', () => { limitMusicLength(); dirty=true; status(); });
+$('music-start').addEventListener('change', () => { limitMusicLength(); status(); });
+$('music-mark').onclick = () => { $('music-start').value = $('music-preview').currentTime.toFixed(2); limitMusicLength(); dirty = true; status(); };
 $('music-file').addEventListener('change', async event => {
   const file = event.target.files[0]; if (!file) return;
   if (file.size > 100 * 1024 * 1024) { notice('背景音乐上限为 100 MiB', true); event.target.value = ''; return; }
@@ -425,6 +456,7 @@ $('music-file').addEventListener('change', async event => {
     const form = new FormData(); form.append('file', file);
     const track = await api('/api/music', {method:'POST', body:form});
     await refreshMusic(track.id); $('music-start').value = 0; dirty = true;
+    newMusicClip();
     updateMusicPreview(); notice('音乐已导入，请保存剪辑设置或生成集锦');
   } catch (e) { notice(e.message, true); }
   finally { busy = false; status(); event.target.value = ''; }
@@ -432,7 +464,10 @@ $('music-file').addEventListener('change', async event => {
 
 
 // Beat suggestions preserve source ranges; modest retiming aligns cuts to audible onsets.
-function beatKey() { return JSON.stringify([project?.id, clips, manualSelections(), readMix().music_id, readMix().start]); }
+function beatKey() {
+  const {music_id,start,timeline_start,duration,loop} = readMix();
+  return JSON.stringify([project?.id, clips, manualSelections(), music_id,start,timeline_start,duration,loop]);
+}
 function resetBeats() {
   beatSuggestion = null; beatUndo = null;
   $('beat-info').textContent = '分析音乐重音，建议以小幅变速对齐切点。保留动作范围，应用后请观看成片确认。';
@@ -448,7 +483,10 @@ $('beat-analyze').onclick = async () => {
     if (duration > 180) throw new Error('当前节拍建议支持 180 秒以内的集锦，请先缩短选段');
     $('beat-info').textContent = '正在分析音乐重音…';
     const mix = readMix(), key = beatKey();
-    const data = await api(`/api/music/${mix.music_id}/beats?start=${mix.start}&duration=${Math.min(180,duration+1)}`);
+    const length = Math.min(duration-mix.timeline_start,mix.duration ?? duration);
+    if (length<=0) throw new Error('请将音乐移到视频范围内');
+    const data = await api(`/api/music/${mix.music_id}/beats?start=${mix.start}&duration=${length}`);
+    data.beats = data.beats.filter(t=>t<length).map(t=>t+mix.timeline_start);
     let cursor = 0, changes = 0;
     const proposed = clips.map((c, i) => {
       const baseSpeed = c.speed ?? 1;
