@@ -38,7 +38,19 @@ layoutAnimation.addEventListener('playing', () => {
 layoutAnimation.addEventListener('error', syncLayoutMotion);
 reducedMotion.addEventListener('change', syncLayoutMotion);
 
+// AI work does not set busy: users can stop a scan or change projects.
+let jobStage = '', workflowStage = '';
+function setWorkflowLoading(stage = '') {
+  workflowStage = stage;
+  renderLayoutLoading();
+}
 function setLayoutLoading(active, stage = '正在导入视频…', reveal = false) {
+  jobStage = active ? stage : '';
+  renderLayoutLoading(reveal);
+}
+function renderLayoutLoading(reveal = false) {
+  const stage = jobStage || workflowStage;
+  const active = Boolean(stage);
   if (active) $('layout-stage').textContent = stage;
   if (layoutLoader.hidden === !active) return;
   layoutLoader.hidden = !active;
@@ -203,8 +215,8 @@ async function monitor(id) {
       $('job').textContent = message;
       batchProgress(message + (job.over_target ? ' 为保留完整片段，预计时长超过目标。' : ''));
     }
-    if (!layoutLoader.hidden) {
-      $('layout-stage').textContent = $('job').textContent.split(' · ')[0];
+    if (jobStage) {
+      setLayoutLoading(true, $('job').textContent.split(' · ')[0]);
     }
     if (job.status === 'completed') addDownload(job);
     if (['completed', 'failed','no_candidates','analyzed'].includes(job.status)) {

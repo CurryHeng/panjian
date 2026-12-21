@@ -134,6 +134,7 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
       $('show-uncertain-picks').checked=false;
       active=pending=null;
       searching=generating=false;
+      setWorkflowLoading();
       $('search-state').textContent='';
       statusText('');
       try {candidates=JSON.parse(readZhuyingStorage(sessionStorage,storeKey())||'[]').filter(c=>source(c.asset_id));}
@@ -292,6 +293,10 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
     active.action=$('action-kind').value=$('catch-kind').value;
     paint();
   };
+  function searchProgress(text) {
+    $('search-state').textContent=text;
+    setWorkflowLoading(text);
+  }
   async function search(ids) {
     if (!ids.length || searching || generating) return;
     if (!confirm('将所选视频的抽帧发送给阿里云百炼 Qwen 查找高光。继续？')) return;
@@ -300,7 +305,7 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
     searching=true;
     controls();
     const scope=$('actions').value;
-    $('search-state').textContent='正在找片…';
+    searchProgress('AI 正在查找高光…');
     try {
       await post('/catch-agent/search',{asset_ids:ids,kind:scope,provider:'qwen'});
       let data;
@@ -309,8 +314,7 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
         if(token!==epoch) return;
         data=await api(url);
         if(token!==epoch) return;
-        if(data.asset_index) $('search-state').textContent='正在分析 '+data.asset_index+'/'+data.asset_count+
-          ' · '+data.asset_done+'/'+data.asset_total;
+        if(data.asset_index) searchProgress(`AI 选片 · 素材 ${data.asset_index}/${data.asset_count} · 已分析 ${data.asset_done}/${data.asset_total}`);
       } while(data.status==='running');
       if(data.status==='failed') throw new Error(data.error);
       const keep=new Map(candidates.map(c=>[c.id,c]));
@@ -344,7 +348,7 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
       paint();
     } catch(err) {
       if(token===epoch) $('search-state').textContent=err.message+' · 请在待选页重试';
-    } finally { if(token===epoch){ searching=false; controls(); } }
+    } finally { if(token===epoch){ searching=false; setWorkflowLoading(); controls(); } }
   }
   $('regenerate').onclick=()=>search(included().map(assetId));
   $('show-uncertain-picks').onchange=paint;
@@ -418,15 +422,16 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
     if (active?.checked && !changeRange(true)) return;
     if (!confirm('将已选片段的抽帧发送给阿里云百炼 Qwen 定位接盘人，用于推进和慢放。所有已选片段都会入轨。继续？')) return;
     if (mixTransport.auditioning) preview('mix');
-    const token=snapshot(), owner=pid;
+    const token=snapshot(), owner=epoch;
     generating=true;
     pending=null;
     controls();
     statusText('正在定位接盘动作并编排已选片段…');
+    setWorkflowLoading('正在生成集锦草稿…');
     try {
       const draft=await post('/drafts',{schema_version:1,project_id:pid,base_revision:project.revision??0,
         provider:'qwen',candidates:submitted()});
-      if (owner!==pid) return;
+      if (owner!==epoch) return;
       valid(token,draft.base_revision);
       for(const result of draft.results) {
         const candidate=candidates.find(c=>c.id===result.candidate_id);
@@ -468,8 +473,8 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
         controls();
         $('proposed').scrollIntoView({block:'nearest'});
       }
-    }catch(err){if(owner===pid)statusText(err.message+' 可重新生成。');}
-    finally{if(owner===pid){generating=false;controls();}}
+    }catch(err){if(owner===epoch)statusText(err.message+' 可重新生成。');}
+    finally{if(owner===epoch){generating=false;setWorkflowLoading();controls();}}
   };
   for(const mode of ['append','replace']) $(mode+'-draft').onclick=async()=>{
     if(!pending||busy) return;

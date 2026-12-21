@@ -85,15 +85,12 @@
       <select id="screen-scale" aria-label="预览缩放"><option value="1">适应</option><option value="1.5">150%</option><option value="2">200%</option><option value="3">300%</option></select>
       <button id="expand-view"></button>
     </div>
-    <div id="source-view"><div class="screen"><video id="video" controls preload="metadata" playsinline></video><div id="empty"><div class="disc">00</div><h3>预览窗口</h3><p>从素材库选择原片，或拖到下方视频轨</p></div>
-    <div id="layout-loader" hidden aria-hidden="true">
+    <div id="layout-loader" hidden aria-hidden="true" class="screen">
       <img alt="" data-src="/static/media/loader-cartoon.jpg">
       <video id="layout-animation" muted loop playsinline preload="none" data-src="/static/media/loader-cartoon.mp4" hidden></video>
       <span id="layout-stage">正在导入视频…</span>
     </div>
-  </div>
-
-</div>
+    <div id="source-view"><div class="screen"><video id="video" controls preload="metadata" playsinline></video><div id="empty"><div class="disc">00</div><h3>预览窗口</h3><p>从素材库选择原片，或拖到下方视频轨</p></div></div></div>
     <div id="mix-view" hidden><section class="mix-preview-panel" aria-labelledby="mix-preview-heading"><h2 id="mix-preview-heading" hidden>混剪预览</h2>
 
     <div class="screen"><video id="mix-video" preload="metadata" playsinline aria-label="按选段顺序预览变速与配乐"></video><canvas id="mix-crop" hidden aria-hidden="true"></canvas></div>
@@ -243,11 +240,11 @@
 <div id="notice" role="status" aria-live="polite"></div>
 </main>
 <script src="/static/storage.js"></script>
-<script src="/static/transitions.js?v=2"></script><script src="/static/app.js?v=20261220-3"></script><script src="/static/batch.js?v=20261220-1"></script><script src="/static/catch-highlight.js?v=20261220-1"></script><script src="/static/mix-preview.js?v=20261220-2"></script>
+<script src="/static/transitions.js?v=2"></script><script src="/static/app.js?v=20261220-4"></script><script src="/static/batch.js?v=20261220-1"></script><script src="/static/catch-highlight.js?v=20261220-1"></script><script src="/static/mix-preview.js?v=20261220-2"></script>
 <script src="/static/editor-model.js?v=20261220-2"></script>
 <script src="/static/draft-loader.js?v=20261220-1"></script>
-<script src="/static/workflow.js?v=20261220-4"></script>
+<script src="/static/workflow.js?v=20261220-5"></script>
 <script src="/static/editor-layout.js?v=20261219-5"></script>
 <script src="/static/studio.js?v=3"></script>
-<script src="/static/editor.js?v=20261220-2"></script>
+<script src="/static/editor.js?v=20261220-3"></script>
 </body></html>
