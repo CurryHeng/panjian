@@ -48,7 +48,6 @@
   }
 
   function inspect(name) {
-    if (tool === 'music' && name !== tool) $('music-preview').pause();
     if (tool === 'mark' && name !== tool && $('catch-focus').getAttribute('aria-pressed') === 'true') $('catch-focus').click();
     tool = name;
     for (const b of all('[data-tool]')) {
@@ -122,7 +121,6 @@
       b.textContent=track.name+' · '+time(track.duration);
       b.disabled=!project||busy;
       b.onclick=()=>{
-        inspect('music');
         $('music-select').value=track.id;
         $('music-select').dispatchEvent(new Event('change',{bubbles:true}));
       };
@@ -438,17 +436,22 @@
     });
   }
   function revealVolume() {
-    if (!$('music-select').value) return;
     if ($('asset-panel').hidden) showAssets(true);
     if (innerWidth<=960 && !sidebar.classList.contains('expanded')) $('toggle-assets').click();
-    if (mediaFilter!=='audio' && mediaFilter!=='all') document.querySelector('[data-asset-kind=audio]').click();
-    $('mix-volume').scrollIntoView({block:'nearest'});
+    const selected=!!$('music-select').value;
+    if (!selected || (mediaFilter!=='audio' && mediaFilter!=='all')) document.querySelector('[data-asset-kind=audio]').click();
+    $(selected?'mix-volume':'upload-label').scrollIntoView({block:'nearest'});
   }
-  $('music-select').addEventListener('change',revealVolume);
-  $('soundtrack').onclick = () => {
-    inspect('music');
-    revealVolume();
+  $('music-select').addEventListener('change',()=>{ if ($('music-select').value) revealVolume(); });
+  $('remove-music').onclick=()=>{
+    $('music-select').value='';
+    $('music-select').dispatchEvent(new Event('change',{bubbles:true}));
   };
+  const renderMusicClip=setupMusicClip({
+    span:displayDuration,
+    playhead:()=>view==='mix' ? position : null,
+    open:revealVolume
+  });
   $('draft-indicator').onclick=()=>transport.seek(position);
   $('play-sequence').onclick = () => {
     if(preselect) {
@@ -477,15 +480,15 @@
 
   function library() {
     const sources = project?.sources ?? (project ? [project] : []);
-    const tracks=musicTracks.filter(t=>t.id.startsWith('upload-'));
+    const tracks=musicTracks;
     const trackId=$('music-select').value;
     const selectedTrack=musicTracks.find(t=>t.id===trackId);
     const volume=$('mix-volume');
     volume.disabled=$('mix-fields').disabled;
-    volume.hidden=!selectedTrack || !['all','audio'].includes(mediaFilter);
+    volume.hidden=!trackId || !['all','audio'].includes(mediaFilter);
     if (volume.dataset.track!==trackId) {
       volume.dataset.track=trackId;
-      $('volume-track').textContent=selectedTrack?.name??'';
+      $('volume-track').textContent=selectedTrack?.name??'音乐文件已移走';
       for (const card of all('.audio-asset')) card.setAttribute('aria-pressed',card.dataset.track===trackId);
     }
     const key = JSON.stringify([project?.id,activeSource,busy,mediaFilter,sources.map(s=>[s.source_id,s.status]),tracks.map(t=>t.id)]);
@@ -531,7 +534,7 @@
         card.title='用作配乐 · '+time(track.duration);
         card.disabled=busy||!project;
         card.onclick=()=>{
-          inspect('music');
+          if ($('music-select').value===track.id) return revealVolume();
           $('music-select').value=track.id;
           $('music-select').dispatchEvent(new Event('change',{bubbles:true}));
         };
@@ -626,19 +629,17 @@
   function sequence() {
     const mix = readMix(), rows = project ? transitionRows() : [];
     const track = musicTracks.find(m=>m.id===mix.music_id);
-    $('soundtrack').classList.toggle('filled',!!track);
-    const key = JSON.stringify([preselect,project?.id,workflow.included().map(s=>[s.source_id,s.duration]),clips,rows],
+    const musicEnd=track && !preselect && mix.duration>0 ? mix.timeline_start+mix.duration : 0;
+    const key = JSON.stringify([preselect,project?.id,workflow.included().map(s=>[s.source_id,s.duration]),clips,rows,Math.max(0,musicEnd-total)],
       (k,v)=>k==='gain'?undefined:v);
     if (lastRail !== key) {
       lastRail = key;
-      drawShots(rows);
+      drawShots(rows,musicEnd);
     }
-    $('soundtrack').textContent = track?.name??'';
-    $('soundtrack').style.width = track ? pct(total) : '';
-    $('soundtrack').setAttribute('aria-label',track?'配乐 '+track.name:'添加配乐');
+    renderMusicClip(mix,track);
   }
 
-  function drawShots(rows) {
+  function drawShots(rows,musicEnd) {
     ranges = []; plan=[];
     try {
       if (clips.every(c => validRange(c.start,c.end,c))) {
@@ -648,10 +649,10 @@
     } catch { /* Keep the numeric fields available for repairing invalid edits. */ }
     total = ranges.at(-1)?.[1] || 0;
     axis=preselect ? EditorModel.sourceAxis(workflow.included(),[]) : {
-      tracks:[],duration:total,offset:()=>0,rows:1,
+      tracks:[],duration:Math.max(total,musicEnd),offset:()=>0,rows:1,
       blocks:ranges.map(([start,end])=>({start,end,row:0}))
     };
-    ruler.setAttribute('aria-valuemax',axis.duration);
+    ruler.setAttribute('aria-valuemax',preselect?axis.duration:total);
     $('zoom').disabled=!axis.duration;
     if(!axis.duration) $('zoom').value=1;
     scale();
@@ -1129,7 +1130,7 @@
     choose(target.index+1);
   };
   const workflow=createWorkflow({inspect,preview,choose,showAssets,refresh,thumbnail,leavePicks:()=>setPicks(false)});
-  const describe=setupStudio({index,choose,inspect,renderAudio,
+  const describe=setupStudio({index,choose,renderAudio,
     speedTime:()=>{
       const target=transport.locate(plan,pointer());
       return target?.index===index()?target.source:NaN;

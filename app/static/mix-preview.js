@@ -35,6 +35,10 @@
   }
   function musicPosition(seconds, start, duration) { return (start+seconds)%duration; }
   function musicGain(seconds,total,mix) {
+    const offset = mix.timeline_start ?? 0;
+    total = Math.min(total-offset,mix.duration ?? total);
+    seconds -= offset;
+    if (seconds < 0 || seconds >= total) return 0;
     const fadeIn = Math.min(mix.fade_in,total/2), fadeOut = Math.min(mix.fade_out,total/2);
     return mix.music_volume * Math.max(0,Math.min(1,fadeIn ? seconds/fadeIn : 1,fadeOut ? (total-seconds)/fadeOut : 1));
   }
@@ -162,6 +166,24 @@
     video.volume = (plan[index]?.gain ?? 1) * (mix.music_id ? mix.original_volume : 1);
     audio.volume = mix.music_id ? musicGain(position,total(),mix) : 0;
   }
+  function insideMusic() {
+    const local = position - (mix.timeline_start ?? 0);
+    return track && local >= 0 && local < (mix.duration ?? Infinity);
+  }
+  function musicTime() {
+    const local = Math.max(0,position-(mix.timeline_start ?? 0));
+    return mix.loop ? musicPosition(local,mix.start,track.duration)
+      : mix.start + Math.min(local,mix.duration);
+  }
+  function syncMusic() {
+    if (!insideMusic()) {
+      if (!audio.paused) audio.pause();
+    } else if (audio.paused && !audio.ended) {
+      audio.currentTime = musicTime();
+      const current = controller;
+      audio.play().catch(error => { if (active && controller === current && insideMusic()) fail(error); });
+    }
+  }
   async function move(seconds, play) {
     controller?.abort(); controller = new AbortController();
     warm?.controller.abort(); warm = null;
@@ -175,13 +197,14 @@
     video.playbackRate = sectionAt(plan[index],position).speed; video.preservesPitch = true;
     try {
       const seeks = [seek(video,target.source,signal)];
-      if (track) seeks.push(seek(audio,musicPosition(position,mix.start,track.duration),signal));
+      if (track && (mix.duration == null || position < mix.timeline_start + mix.duration))
+        seeks.push(seek(audio,musicTime(),signal));
       await Promise.all(seeks);
       if (signal.aborted) return;
       drawCatch(plan[index]);
       changing = false;
       if (play && active) {
-        await Promise.all([video.play(),...(track ? [audio.play()] : [])]);
+        await Promise.all([video.play(),...(insideMusic() ? [audio.play()] : [])]);
         if (signal.aborted) return;
         if (!active) { video.pause(); audio.pause(); return; }
         $('mix-state').textContent = playingMessage();
@@ -206,9 +229,10 @@
       else move(c.outputEnd,true);
       return;
     }
-    if (track && now-lastSync > 250 && !video.paused && video.readyState >= 3 && !audio.seeking) {
+    if (track && !video.paused && video.readyState >= 3) syncMusic();
+    if (insideMusic() && now-lastSync > 250 && !video.paused && video.readyState >= 3 && !audio.seeking) {
       lastSync = now;
-      const expected = musicPosition(position,mix.start,track.duration);
+      const expected = musicTime();
       const delta = Math.abs(audio.currentTime-expected);
       if (Math.min(delta,Math.abs(track.duration-delta)) > 0.15) audio.currentTime = expected;
     }
@@ -223,7 +247,7 @@
     if (key !== nextKey) position = 0;
     key = nextKey; slider.max = total();
     if (track && audio.getAttribute('src') !== track.url) audio.src = track.url;
-    audio.loop = true; audio.playbackRate = 1;
+    audio.loop = mix.loop; audio.playbackRate = 1;
     controls(); clock();
   }
   // Both the filmstrip and the preview slider use this transport and its overlap rules.
@@ -241,7 +265,7 @@
       plan = proposed;
       mix = readMix();
       track = mix.music_id ? musicTracks.find(t=>t.id===mix.music_id) : null;
-      if (track) { audio.src=track.url; audio.loop=true; }
+      if (track) { audio.src=track.url; audio.loop=mix.loop; }
       slider.max = total();
       position = 0;
       $('mix-play').click();
@@ -275,11 +299,7 @@
     media.addEventListener('playing',() => {
       if (media!==video || !active || changing) return;
       $('mix-state').textContent = playingMessage();
-      if (track && audio.paused) {
-        audio.currentTime = musicPosition(position,mix.start,track.duration);
-        const current = controller;
-        audio.play().catch(error => { if (active && controller === current) fail(error); });
-      }
+      if (track) syncMusic();
     });
   }
   for (const media of [primary,secondary,audio]) media.addEventListener('error',() => {

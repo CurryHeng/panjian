@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, ConfigDict, model_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app import drafts
-from app.media import export_clips, probe, run_ffmpeg, probe_audio, mix_music, analyze_beats, output_timeline
+from app.media import export_clips, probe, run_ffmpeg, probe_audio, mix_music, analyze_beats, output_timeline, music_waveform
 import imageio_ffmpeg
 from app.highlights import build_plan, NoHighlights
 from app.quality import inspect_export
@@ -123,6 +123,9 @@ class MusicMix(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False, extra='forbid')
     music_id: str | None = Field(default=None, pattern=r'^(library|upload)-[0-9a-f]{32}$')
     start: float = Field(default=0, ge=0)
+    timeline_start: float | None = Field(default=None, ge=0)
+    duration: float | None = Field(default=None, gt=0)
+    loop: bool | None = None
     music_volume: float = Field(default=0.7, ge=0, le=1)
     original_volume: float = Field(default=0.35, ge=0, le=1)
     fade_in: float = Field(default=0.5, ge=0, le=10)
@@ -254,6 +257,8 @@ def create_app(data_dir=None):
                 raise HTTPException(422, str(exc)) from exc
             if mix.start >= meta['duration']:
                 raise HTTPException(422, '音乐起点必须小于音乐时长')
+            if not mix.loop and mix.duration is not None and mix.start + mix.duration > meta['duration'] + 1e-6:
+                raise HTTPException(422, '音乐片段超出音频素材范围')
 
     @app.get('/api/music')
     def list_music():
@@ -282,6 +287,13 @@ def create_app(data_dir=None):
             return analyze_beats(source, start, duration)
         except (ValueError, subprocess.TimeoutExpired) as exc:
             raise HTTPException(422, '音乐分析失败，请检查音频或缩短分析时长') from exc
+
+    @app.get('/api/music/{mid}/waveform')
+    def waveform(mid: str):
+        try:
+            return music_waveform(music_path(mid))
+        except (ValueError, subprocess.TimeoutExpired) as exc:
+            raise HTTPException(422, '无法读取音频波形') from exc
 
     @app.get('/api/music/{mid}/audio')
     def music_audio(mid: str):
@@ -700,7 +712,7 @@ def create_app(data_dir=None):
             validate_sources(project, clips)
             if selection.mix is not None:
                 validate_mix(selection.mix)
-                project['mix'] = selection.mix.model_dump()
+                project['mix'] = selection.mix.model_dump(exclude_none=True)
             choices = project.get('transitions', [])
             if selection.transitions is not None:
                 choices = [item.model_dump() for item in selection.transitions]

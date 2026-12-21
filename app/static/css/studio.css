@@ -90,11 +90,15 @@
 #asset-list .audio-asset{align-items:end;min-width:0;overflow-wrap:anywhere;min-height:72px;background:var(--panel-2);border:1px solid var(--line)}
 #asset-list .audio-asset[aria-pressed=true]{border-color:var(--lime)}
 #mix-volume{margin:14px 0 0;padding:10px 0 0;min-width:0;border:0;border-top:1px solid var(--line);scroll-margin-bottom:12px}
-#volume-track{max-width:100%;padding:0 10px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:800}
-#mix-volume .mix-grid{grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr));gap:8px 20px}
-#mix-volume input{margin:6px 0 0;cursor:pointer}
+#mix-volume .section-heading{align-items:center;gap:10px;padding:0}
+#volume-track{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:800}
+#remove-music{flex:none;color:var(--muted)}
+#remove-music:hover{color:var(--text)}
+#mix-volume .mix-grid{grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr));gap:8px 20px;margin-top:10px}
+#mix-volume input{margin:6px 0 0}
+#mix-volume input[type=range]{cursor:pointer}
 .editor #source-tools:not([hidden]){padding-block:12px}
-#asset-panel:has([data-asset-kind=audio][aria-pressed=true]) #source-tools{display:none}
+#asset-panel:has([data-asset-kind=audio][aria-pressed=true],#mix-volume:not([hidden])) #source-tools{display:none}
 #scan-assets{margin:12px 0;border:1px solid var(--line);padding:6px 8px}
 #scan-assets legend{font-size:12px;color:var(--muted)}
 #scan-list{display:grid;gap:3px;max-height:106px;overflow:auto}
@@ -104,14 +108,29 @@
 #picks .remove-pick{font-size:12px;padding:4px;color:var(--muted)}
 #search-state:not(:empty){padding-block:6px}
 #draft-status:empty,#idea-summary:empty,.editor #mix-state:empty{display:none}
-.editor:not(.preselect) .sequence{--band:clamp(56px,calc(var(--rail-h) - 135px),140px)}
+.editor:not(.preselect) .sequence{--band:clamp(56px,calc(var(--rail-h) - 149px),140px)}
 .editor .lanes{grid-template-columns:44px minmax(0,1fr)}
 .editor .lane-labels span{padding-left:8px}
-.editor #edit-labels span:nth-child(3){height:28px;margin:0}
+.editor #edit-labels span:nth-child(3),.editor #soundtrack{height:50px;margin:0}
 .editor #effects{position:absolute;top:calc(28px + var(--band) * .5 - 12px);left:0;right:0;height:24px;margin:0;pointer-events:none;background:transparent}
 .editor #effects .effect{display:grid;place-items:center;width:24px;transform:translateX(-50%);pointer-events:auto;z-index:2}
 .editor #soundtrack:not(.filled){border:1px dashed var(--line);background:transparent}
 .editor #soundtrack:not(.filled):hover::before{content:"＋"}
+.editor #soundtrack.filled{border:1px solid var(--muted);padding:0;cursor:grab;overflow:hidden}
+.editor #soundtrack.filled:is(:hover,:focus,.dragging){border-color:var(--lime)}
+.editor #soundtrack.dragging{cursor:grabbing}
+#music-wave,#music-caption,#soundtrack:not(.filled) i{display:none}
+.filled #music-wave{display:block;position:absolute;bottom:2px;left:0;width:100%;height:25px;color:var(--muted);pointer-events:none}
+.filled #music-caption{display:block;position:absolute;inset:0 12px auto;overflow:hidden;text-overflow:ellipsis;line-height:20px;pointer-events:none}
+#soundtrack [data-trim]{position:absolute;top:0;bottom:0;width:min(12px,30%);cursor:ew-resize;display:grid;place-items:center}
+#soundtrack [data-trim=left]{left:0}
+#soundtrack [data-trim=right]{right:0}
+#soundtrack [data-trim]::after{content:"";width:3px;height:60%;background:var(--text)}
+#soundtrack [data-trim]:hover{background:var(--lime)}
+#soundtrack [data-trim]:hover::after{background:var(--ink)}
+/* The playhead still crosses the waveform, but its hit area ends above the grips. */
+.editor:not(.preselect) #needle{pointer-events:none}
+.editor:not(.preselect) #needle::after{bottom:50px;pointer-events:auto}
 .editor #shots{touch-action:none}
 .editor.preselect .sequence{--band:clamp(42px,calc((var(--rail-h) - 93px)/3),100px)}
 .editor.preselect .lanes{grid-template-columns:62px minmax(0,1fr)}
