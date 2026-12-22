@@ -47,7 +47,7 @@ def transition_boundaries(clips, transitions):
     return result
 
 
-def _transition_parts(parts, clips, edges, directory):
+def _transition_parts(parts, clips, edges, directory, crf):
     reader = imageio_ffmpeg.read_frames(str(parts[0]))
     try:
         audio = bool(next(reader).get('audio_codec'))
@@ -81,7 +81,7 @@ def _transition_parts(parts, clips, edges, directory):
         args.extend(['-filter_complex', ';'.join(graph), '-map', video_label])
         if audio:
             args.extend(['-map', audio_label, '-c:a', 'aac', '-ar', '48000'])
-        run_ffmpeg([*args, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
+        run_ffmpeg([*args, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', crf,
                     '-pix_fmt', 'yuv420p', '-t', length, output])
         rendered.append(output)
     return rendered
@@ -120,7 +120,7 @@ def _catch_zoom_filter(highlight, section, size):
             f"y='clip(ih*{y}-ih/(2*zoom),0,ih-ih/zoom)':d=1:s={width}x{height}:fps=30,")
 
 
-def _encode_section(source, section, output, framing, *, scale, audio, gain=1):
+def _encode_section(source, section, output, framing, *, scale, audio, gain=1, crf='21'):
     speed = section['speed']
     duration = section['end'] - section['start']
     length = duration / speed
@@ -133,7 +133,7 @@ def _encode_section(source, section, output, framing, *, scale, audio, gain=1):
                     '-vf', f'{framing}setpts=(PTS-STARTPTS)/{speed},{scale},setsar=1,fps=30,'
                            f'tpad=stop_mode=clone:stop_duration={min(length, 1):.9f}',
                     '-af', 'asetpts=PTS-STARTPTS,' + atempo_chain(speed) + f',volume={gain:.6f},apad',
-                    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21',
+                    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', crf,
                     '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '48000', *channels,
                     '-t', length, output])
 
@@ -152,7 +152,9 @@ def _concat(parts, output, durations=None):
     manifest.unlink(missing_ok=True)
 
 
-def export_clips(source, clips, directory, transitions=None):
+def export_clips(source, clips, directory, transitions=None, *, resolution='original', quality='standard'):
+    crf = {'high': '18', 'standard': '21', 'compact': '26'}[quality]
+    limit = {'original': None, '1080': 1920, '720': 1280}[resolution]
     clips = list(clips)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -171,11 +173,18 @@ def export_clips(source, clips, directory, transitions=None):
             finally:
                 reader.close()
             sizes[sid] = info['size']
-            if not audio:
-                width, height = (v - v % 2 for v in info['size'])
-                scale = (f'scale={width}:{height}:force_original_aspect_ratio=decrease:'
-                         f'force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2')
             audio[sid] = bool(info.get('audio_codec'))
+    if multi or limit:
+        if multi:
+            width, height = (v - v % 2 for v in sizes[clips[0]['source_id']])
+        else:
+            info = probe(source)
+            width, height = info['width'], info['height']
+        if limit:
+            ratio = min(1, limit / max(width, height))
+            width, height = (max(2, round(v * ratio / 2) * 2) for v in (width, height))
+        scale = (f'scale={width}:{height}:force_original_aspect_ratio=decrease:'
+                 f'force_divisible_by=2,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2')
     include_audio = any(audio.values())
     edges = transition_boundaries(clips, transitions)
     with_transitions = any(overlap for _, overlap in edges)
@@ -195,7 +204,7 @@ def export_clips(source, clips, directory, transitions=None):
             part = directory / f'part-{i:04d}-{j:02d}.mp4'
             highlight = clip.get('catch_highlight') or clip.get('focus_highlight')
             framing = _catch_zoom_filter(highlight, section, size) if highlight else ''
-            _encode_section(path, section, part, framing, scale=scale, gain=clip.get('gain', 1),
+            _encode_section(path, section, part, framing, scale=scale, crf=crf, gain=clip.get('gain', 1),
                             audio=audio[sid] if include_audio else None)
             segment_paths.append(part)
             segment_durations.append((section['end'] - section['start']) / section['speed'])
@@ -209,7 +218,7 @@ def export_clips(source, clips, directory, transitions=None):
         else:
             parts.extend(segment_paths)
             durations.extend(segment_durations)
-    assembled = _transition_parts(parts, clips, edges, directory) if with_transitions else parts
+    assembled = _transition_parts(parts, clips, edges, directory, crf) if with_transitions else parts
     if with_transitions:
         durations = [length - (edges[i - 1][1] if i else 0) for i, length in enumerate(durations)]
     output = directory / 'highlight.mp4'

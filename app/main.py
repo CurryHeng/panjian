@@ -802,7 +802,7 @@ def create_app(data_dir=None):
             job.update(stage='encoding')
             write(path, job)
             transitions = project.get('transitions')
-            output = export_clips(source, project['clips'], path.parent, transitions=transitions)
+            output = export_clips(source, project['clips'], path.parent, transitions=transitions, **job.get('options', {}))
             mix = project.get('mix')
             if mix and mix.get('music_id'):
                 job.update(stage='mixing')
@@ -833,9 +833,11 @@ def create_app(data_dir=None):
                        '导出失败，请确认磁盘空间、片段范围及视频可播放性后重试。'))
         write(path, job)
 
-    def queue_job(project, automatic=False, append=False, preview=False):
+    def queue_job(project, automatic=False, append=False, preview=False, options=None):
         jid = uuid.uuid4().hex
         job = {'id': jid, 'project_id': project['id'], 'status': 'queued', 'error': None, 'automatic': automatic}
+        if options:
+            job['options'] = options
         if append:
             job['append'] = True
         if preview:
@@ -867,7 +869,9 @@ def create_app(data_dir=None):
             return queue_job(project, automatic=True, append=append)
 
     @app.post('/api/projects/{pid}/exports')
-    def start_export(pid: str, preview: bool = False):
+    def start_export(pid: str, preview: bool = False,
+                     resolution: Literal['original', '1080', '720'] = 'original',
+                     quality: Literal['high', 'standard', 'compact'] = 'standard'):
         with lock:
             project = read(project_path(pid))
             if not project['clips']:
@@ -875,7 +879,7 @@ def create_app(data_dir=None):
             active = [read(p) for p in exports.glob('*/job.json')]
             if any(j['status'] in ('queued', 'running') for j in active):
                 raise HTTPException(409, '已有导出任务，请等待完成后再试')
-            return queue_job(project, preview=preview)
+            return queue_job(project, preview=preview, options=dict(resolution=resolution, quality=quality))
 
     @app.get('/api/jobs/{jid}/quality')
     def get_quality(jid: str):
@@ -901,12 +905,12 @@ def create_app(data_dir=None):
         return [j for p in paths if (j := read(p))['project_id'] == pid and not j.get('preview')]
 
     @app.get('/api/exports/{jid}')
-    def download(jid: str):
+    def download(jid: str, inline: bool = False):
         job = read(job_path(jid))
         if job['status'] != 'completed':
             raise HTTPException(409, '视频尚未生成')
         return FileResponse(job_path(jid).parent / 'highlight.mp4', media_type='video/mp4',
-                            filename=None if job.get('preview') else 'zhuying-highlight.mp4')
+                            filename=None if inline or job.get('preview') else 'zhuying-highlight.mp4')
 
     @app.get('/')
     def index():

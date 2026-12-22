@@ -52,7 +52,7 @@ function setupStudio({index,choose,renderAudio,speedTime,updateSpeed}) {
     document.querySelectorAll('#clips .clip')[i].querySelector('[data-action=delete]').click();
     if(clips.length) choose(Math.min(i,clips.length-1));
   };
-  const presets=$('presets');
+  const presets=$('presets'), speedSections=$('speed-sections');
   function showTab(tab) {
     for(const b of document.querySelectorAll('.library-tabs button')) b.setAttribute('aria-pressed',b.id==='show-'+tab);
     $('picked-panel').hidden=$('asset-panel').hidden=true;
@@ -69,6 +69,7 @@ function setupStudio({index,choose,renderAudio,speedTime,updateSpeed}) {
     const speed=$('show-speed').getAttribute('aria-pressed')==='true';
     const i=index(),c=clips[i],row=transitionRows()[i];
     const choices=speed ? [.5,.75,1,1.25,1.5,2].map(n=>[String(n),n+'×']) : Object.entries({'':'自动',...effectLabels});
+    $('shot-tool').append(speedSections);
     presets.replaceChildren();
     const p=document.createElement('p');
     p.textContent=!c?'请选择成片片段':speed?'片段 '+(i+1)+' · 播放速度':row?'片段 '+(i+1)+' → '+(i+2):'请选择有下一段的片段';
@@ -89,14 +90,7 @@ function setupStudio({index,choose,renderAudio,speedTime,updateSpeed}) {
       presets.append(btn);
     }
     if(speed && c) {
-      const segments=document.createElement('button');
-      segments.textContent='分段变速';
-      segments.disabled=busy;
-      segments.onclick=()=>{
-        document.querySelector('[data-tool=shot]').click();
-        $('speed-sections').scrollIntoView({block:'nearest'});
-      };
-      presets.append(segments);
+      presets.append(speedSections);
     }
   }
   function drawSpeed(){
@@ -179,6 +173,7 @@ function setupStudio({index,choose,renderAudio,speedTime,updateSpeed}) {
       btn.onclick=()=>choose(i);
       $('idea-list').append(btn);
     }
+    if (!$('idea-list').childElementCount) $('idea-summary').textContent='使用左侧 AI 选片后，可在这里查看入选理由。';
     if(!presets.hidden)drawPresets();
     drawSpeed();
   }
