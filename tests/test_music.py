@@ -49,6 +49,26 @@ def wait_job(client, job):
     pytest.fail('Export timed out')
 
 
+def test_remove_shared_music_from_one_project(tmp_path, media):
+    with TestClient(create_app(tmp_path / 'data')) as client:
+        p, track = import_files(client, media)
+        other = client.post('/api/batches').json()
+        url = '/api/projects/'+p['id']
+        other_url = '/api/projects/'+other['id']
+        payload = dict(clips=[], mix=dict(music_id=track['id']))
+        assert client.put(other_url+'/clips', json=payload).status_code == 200
+        saved = client.put(url+'/clips', json=payload).json()
+        remove = url+'/music/'+track['id']
+        assert client.delete(remove, params={'base_revision': 0}).status_code == 409
+        response = client.delete(remove, params={'base_revision': saved['revision']})
+        assert response.status_code == 200
+        updated = client.get(url).json()
+        assert updated['removed_music_ids'] == [track['id']]
+        assert not updated.get('mix')
+        assert client.get(other_url).json()['mix']['music_id'] == track['id']
+        assert client.get(track['url']).status_code == 200
+
+
 def test_mix_persistence_validation_and_legacy_save(tmp_path, media):
     root = tmp_path / 'data'
     with TestClient(create_app(root)) as client:

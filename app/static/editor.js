@@ -72,7 +72,6 @@
     $('asset-guide').hidden = false;
     $('picked-panel').hidden = open;
     $('show-assets').setAttribute('aria-pressed',open);
-    $('show-picks').setAttribute('aria-pressed',!open);
     sidebar.scrollTop = 0;
   }
   const pickDialog=$('preselect-dialog'), main=document.querySelector('main');
@@ -110,16 +109,12 @@
   }
   $('close-preselect').onclick=()=>setPicks(false);
   pickDialog.addEventListener('cancel',event=>{event.preventDefault();setPicks(false);});
-  $('show-picks').onclick = () => {
-    setPicks(true);
-    showAssets(false);
-    if(innerWidth<=960&&!sidebar.classList.contains('expanded')) $('toggle-assets').click();
-  };
+  $('start-ai-picks').onclick = () => setPicks(true);
   $('leave-picks').onclick = () => setPicks(false);
   $('show-assets').onclick = () => {setPicks(false);showAssets(true);};
   function renderAudio(){
     const own=$('show-audio').getAttribute('aria-pressed')==='true';
-    const tracks=own?musicTracks.filter(t=>t.id.startsWith('upload-')):musicTracks;
+    const tracks=projectMusicTracks().filter(t=>!own||t.id.startsWith('upload-'));
     $('audio-list').replaceChildren(...tracks.map(track=>{
       const b=document.createElement('button');
       b.textContent=track.name+' · '+time(track.duration);
@@ -499,9 +494,18 @@
     img.src='/api/projects/'+project.id+'/thumbnail?'+params;
   }
 
+  function removeButton(item,isAudio=false) {
+    const button=$('remove-source').content.firstElementChild.cloneNode(true);
+    button.title='移除「'+item.name+'」';
+    button.setAttribute('aria-label',button.title);
+    button.disabled=busy||!project;
+    button.onclick=()=>removeAsset(item,isAudio);
+    return button;
+  }
+
   function library() {
     const sources = project?.sources ?? (project ? [project] : []);
-    const tracks=musicTracks;
+    const tracks=projectMusicTracks();
     const trackId=$('music-select').value;
     const selectedTrack=musicTracks.find(t=>t.id===trackId);
     const volume=$('mix-volume');
@@ -529,6 +533,7 @@
     items.forEach(({s,i}) => {
 
       const button = document.querySelector('[data-asset="'+i+'"]');
+      button.after(removeButton(s));
       thumbnail(button.querySelector('img'),s,Math.min(s.duration/2,1));
       button.onclick = () => {
         workflow.openSource(s);
@@ -559,12 +564,16 @@
           $('music-select').value=track.id;
           $('music-select').dispatchEvent(new Event('change',{bubbles:true}));
         };
-        $('asset-list').append(card);
+        const row=document.createElement('div');
+        row.className='asset-row';
+        row.append(card,removeButton(track,true));
+        $('asset-list').append(row);
       }
     }
   }
   for(const button of all('[data-asset-kind]')) button.onclick=()=>{
     mediaFilter=button.dataset.assetKind;
+    $('asset-list').parentElement.scrollTop=0;
     for(const b of all('[data-asset-kind]')) b.setAttribute('aria-pressed',b===button);
     library();
   };
@@ -824,7 +833,7 @@
       });
     }
   }
-  $('ai-marks').onclick=()=>{if(preselect)setPicks(false);else $('show-picks').click();};
+  $('ai-marks').onclick=()=>setPicks(!preselect);
   const seconds = x => Math.min(axis.duration,Math.max(0,(x-rail.getBoundingClientRect().left)/rail.offsetWidth*displayDuration()));
   function seekOriginal(t){
     const track=axis.tracks.find(a=>t<a.end)??axis.tracks.at(-1);
