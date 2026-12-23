@@ -476,16 +476,43 @@ def create_app(data_dir=None):
                 return item
         raise HTTPException(404, '素材不存在')
 
-    @app.delete('/api/projects/{pid}/sources/{sid}')
-    def remove_source(pid: str, sid: str):
+    @app.delete('/api/projects/{pid}/music/{mid}')
+    def remove_music(pid: str, mid: str, base_revision: int):
+        # Audio files are shared across projects. Only remove this project's reference.
         with lock:
             path = project_path(pid)
             project = read(path)
             ensure_idle(pid)
+            drafts.check_revision(project, base_revision)
+            music_path(mid)
+            removed = project.setdefault('removed_music_ids', [])
+            if mid not in removed:
+                removed.append(mid)
+            if (project.get('mix') or {}).get('music_id') == mid:
+                project.pop('mix')
+            project['revision'] = base_revision + 1
+            write(path, project)
+            return project
+
+    @app.delete('/api/projects/{pid}/sources/{sid}')
+    def remove_source(pid: str, sid: str, base_revision: int | None = None):
+        with lock:
+            path = project_path(pid)
+            project = read(path)
+            ensure_idle(pid)
+            if base_revision is not None:
+                drafts.check_revision(project, base_revision)
             item = find_source(project, sid)
-            project['sources'].remove(item)
-            project['clips'] = [c for c in project['clips'] if c['source_id'] != sid]
-            project.get('transition_motion', {}).pop(sid, None)
+            if item is project:
+                # Older single-video projects store the source on the project itself.
+                item = project.copy()
+                project.pop('source_name')
+                project.pop('preview_name', None)
+                project.update(sources=[], clips=[], target=60, transition_motion={})
+            else:
+                project['sources'].remove(item)
+                project['clips'] = [c for c in project['clips'] if c['source_id'] != sid]
+                project.get('transition_motion', {}).pop(sid, None)
             project['transitions'] = plan_transitions(project['clips'], project.get('transition_motion'),
                                                       project.get('transitions', []))
             update_batch(project)

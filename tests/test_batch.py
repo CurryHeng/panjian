@@ -55,6 +55,31 @@ def test_upload(tmp_path):
         assert len(client.get(url).json()['sources']) == 1
 
 
+def test_remove_only_the_requested_source_and_its_clips(tmp_path):
+    with TestClient(create_app(tmp_path)) as client:
+        url = batch(client)
+        content = video(tmp_path)
+        add(client, url, content)
+        a, b = add(client, url, content).json()['sources']
+        clips = [dict(id=str(i), source_id=s['source_id'], start=0, end=1)
+                 for i, s in enumerate([a, b, a])]
+        saved = client.put(url+'/clips', json=dict(clips=clips)).json()
+        remove = url+'/sources/'+b['source_id']
+        assert client.delete(remove, params={'base_revision': 0}).status_code == 409
+        result = client.delete(remove, params={'base_revision': saved['revision']}).json()
+        assert result['sources'] == [a]
+        assert [c['id'] for c in result['clips']] == ['0', '2']
+
+
+def test_remove_legacy_single_source(tmp_path):
+    with TestClient(create_app(tmp_path)) as client:
+        project = client.post('/api/projects', files={'file': ('one.mp4', video(tmp_path))}).json()
+        url = '/api/projects/'+project['id']
+        result = client.delete(url+'/sources/'+project['id']).json()
+        assert result['sources'] == [] and result['clips'] == []
+        assert add(client, url, video(tmp_path)).status_code == 200
+
+
 def test_select():
     from app.multisource import select_batch
     sources = [{'source_id':k} for k in 'abc']

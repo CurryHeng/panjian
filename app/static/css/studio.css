@@ -87,7 +87,7 @@
 .asset-filters{display:flex;gap:4px;flex-wrap:wrap;margin-block:8px;border-bottom:1px solid var(--line)}
 .asset-filters button{padding:5px 10px;color:var(--muted);background:transparent;border:0;border-bottom:2px solid transparent}
 .asset-filters button[aria-pressed=true]{color:var(--text);border-color:var(--lime)}
-#asset-list .audio-asset{align-items:end;min-width:0;overflow-wrap:anywhere;min-height:72px;background:var(--panel-2);border:1px solid var(--line)}
+#asset-list .audio-asset{align-items:end;min-width:0;overflow-wrap:anywhere;height:100%;min-height:72px;padding-top:36px;background:var(--panel-2);border:1px solid var(--line)}
 #asset-list .audio-asset[aria-pressed=true]{border-color:var(--lime)}
 #mix-volume{margin:14px 0 0;padding:10px 0 0;min-width:0;border:0;border-top:1px solid var(--line);scroll-margin-bottom:12px}
 #mix-volume .section-heading{align-items:center;gap:10px;padding:0}
@@ -98,7 +98,14 @@
 #mix-volume input{margin:6px 0 0}
 #mix-volume input[type=range]{cursor:pointer}
 .editor #source-tools:not([hidden]){padding-block:12px}
-#asset-panel:has([data-asset-kind=audio][aria-pressed=true],#mix-volume:not([hidden])) #source-tools{display:none}
+#asset-panel:has(:is([data-asset-kind=audio],[data-asset-kind=image])[aria-pressed=true]) #source-tools{display:none}
+.editor #source-tools #start-ai-picks{width:100%;padding:8px;font-size:13px}
+@media(min-width:961px){
+  .editor .library:has(#asset-panel:not([hidden])),#asset-panel{display:flex;flex-direction:column;min-height:0}
+  .editor .library-tabs,#asset-panel>:not(.asset-scroll){flex-shrink:0}
+  .asset-scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+  .editor #source-tools:not([hidden]){padding-bottom:0}
+}
 #scan-assets{margin:12px 0;border:1px solid var(--line);padding:6px 8px}
 #scan-assets legend{font-size:12px;color:var(--muted)}
 #scan-list{display:grid;gap:3px;max-height:106px;overflow:auto}

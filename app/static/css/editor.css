@@ -53,7 +53,6 @@
 #picks span{font-weight:700}
 #picks small{font-variant-numeric:tabular-nums}
 #more-assets{width:100%}
-#asset-list [data-insert]{display:flex;justify-content:center;padding:5px;border:1px solid var(--line);font-size:17px}
 #asset-list [data-asset]{cursor:grab}
 #asset-list [data-asset]:active{cursor:grabbing}
 #asset-list button,#picks button{color:var(--text);background:transparent;display:flex;align-items:center;width:100%;text-align:left;gap:10px;min-width:0;padding:9px;border:none;border-left:2px solid transparent}
@@ -270,10 +269,13 @@
 #asset-list button[data-asset] img{display:block;object-fit:cover;aspect-ratio:16/9;width:100%;height:auto;background:var(--bg);border:2px solid transparent}
 #asset-list button[aria-pressed=true] img{border-color:var(--lime)}
 #asset-list button[data-asset] :is(span,small){padding:0 4px}
-#asset-list [data-insert]{position:absolute;right:6px;top:6px;width:26px;height:26px;background:var(--bg);border-color:var(--line);align-items:center}
+#asset-list :is([data-insert],.asset-remove){position:absolute;top:6px;width:26px;height:26px;justify-content:center;padding:0;background:var(--bg);border:1px solid var(--line);font-size:17px;line-height:1}
+#asset-list [data-insert]{right:6px}
+#asset-list .asset-remove{left:6px}
+#asset-list .asset-remove:hover:not(:disabled){color:var(--danger);border-color:currentColor}
 #asset-list [data-insert]:hover{color:var(--lime)}
 #metadata,#search-state,#batch-progress{font-size:12px;color:var(--muted);margin:10px 0;overflow-wrap:anywhere}
-#search-state:empty,#metadata:empty,#batch-progress:empty,#append,#source-tools:has(#remove-source[hidden]){display:none}
+#search-state:empty,#metadata:empty,#batch-progress:empty,#append{display:none}
 #search-state{border-left:2px solid var(--lime);padding-left:9px}
 #picks h3{font-size:13px;margin:12px 0 4px;overflow-wrap:anywhere}
 .pick-row{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:center;gap:6px}

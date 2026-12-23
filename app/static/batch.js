@@ -17,12 +17,11 @@ function sourceLabel(clip) {
 }
 function showSources() {
   const items = project?.sources;
-  $('source-tools').hidden = !project;
+  $('source-tools').hidden = !project || (items && !items.some(item => item.kind !== 'image'));
+  $('start-ai-picks').disabled = busy;
   $('combined-output').hidden = !items || $('result').hidden;
-  for (const id of ['sources','remove-source']) {
-    $(id).hidden = !items?.length;
-    $(id).disabled = busy;
-  }
+  $('sources').hidden = !items?.length;
+  $('sources').disabled = busy;
   document.querySelector('label[for="sources"]').hidden = !items?.length;
   $('append').disabled = busy;
   $('target-seconds').disabled = busy;
@@ -117,17 +116,28 @@ $('append-files').onchange = event => {
   importBatch(files,true);
 };
 $('sources').onchange = event => switchSource(event.target.value);
-$('remove-source').onclick = async () => {
-  const count = clips.filter(c => c.source_id === activeSource).length;
-  if (!confirm('移除「'+sourceOf().name+'」及其 '+count+' 个片段？电脑上的原文件会保留。')) return;
+function projectMusicTracks() {
+  const removed = new Set(project?.removed_music_ids);
+  return musicTracks.filter(track => !removed.has(track.id));
+}
+
+async function removeAsset(item, isAudio) {
+  if (busy || !project) return;
+  const sid = item.source_id ?? item.id;
+  const count = isAudio ? 0 : clips.filter(c => (c.source_id ?? project.id) === sid).length;
+  const impact = isAudio && readMix().music_id === sid ? '及当前配乐' : count ? '及其 '+count+' 个片段' : '';
+  if (!confirm('从当前项目移除「'+item.name+'」'+impact+'？电脑上的原文件会保留。')) return;
+  const previous = activeSource;
   busy = true; status();
   try {
     if (dirty) await save();
     const id = project.id;
-    await api('/api/projects/'+id+'/sources/'+activeSource,{method:'DELETE'});
+    const endpoint = isAudio ? 'music' : 'sources';
+    await api(`/api/projects/${id}/${endpoint}/${sid}?base_revision=${project.revision ?? 0}`,{method:'DELETE'});
     await refreshProjects(id);
     await openProject(id);
+    if (previous !== activeSource && project.sources?.some(s => s.source_id === previous)) switchSource(previous);
   } catch (error) { busy = false; notice(error.message,true); }
   finally { status(); }
-};
+}
 window.importAssets = files => importBatch(files, Boolean(project));

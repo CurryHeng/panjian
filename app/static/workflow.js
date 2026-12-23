@@ -314,7 +314,7 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
         if(token!==epoch) return;
         data=await api(url);
         if(token!==epoch) return;
-        if(data.asset_index) searchProgress(`AI 选片 · 素材 ${data.asset_index}/${data.asset_count} · 已分析 ${data.asset_done}/${data.asset_total}`);
+        if(data.asset_index) searchProgress(`AI 选片 · 正在分析第 ${data.asset_index}/${data.asset_count} 个视频 · 分段进度 ${data.asset_done}/${data.asset_total}`);
       } while(data.status==='running');
       if(data.status==='failed') throw new Error(data.error);
       const keep=new Map(candidates.map(c=>[c.id,c]));
@@ -385,7 +385,7 @@ function createWorkflow({inspect, preview, choose, showAssets, refresh, thumbnai
     ({id,asset_id,source_in_ms,source_out_ms,origin,action,focus,hint_ms}));
   const snapshot=()=>JSON.stringify([pid,project.revision??0,clips,manualSelections(),readMix(),submitted()]);
   const media=()=>[...sources().map(s=>({id:assetId(s),kind:'video',duration_ms:ms(s.duration)})),
-    ...musicTracks.map(s=>({id:s.id,kind:'audio',duration_ms:ms(s.duration)}))];
+    ...projectMusicTracks().map(s=>({id:s.id,kind:'audio',duration_ms:ms(s.duration)}))];
   function valid(token,version) {
     if (token!==snapshot() || busy || version!==(project.revision??0))
       throw new Error('项目版本或选区已变化，已保留当前编辑。请重新生成草稿。');

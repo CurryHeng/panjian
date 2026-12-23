@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>剪辑工作台 · 逐影</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/css/editor.css?v=20261219-4"><link rel="stylesheet" href="/static/css/studio.css?v=7"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>剪辑工作台 · 逐影</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/css/editor.css?v=20261222-1"><link rel="stylesheet" href="/static/css/studio.css?v=8"></head>
 <body class="editor">
 <header class="topbar">
   <a class="brand" href="/" title="返回首页" aria-label="逐影 · 返回首页"><b>逐影</b><small>ZHUYING</small></a>
@@ -37,7 +37,6 @@
     <h2>素材库</h2>
     <div class="tabs library-tabs">
       <button id="show-assets" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M2 5h8l2 3h10v12H2zM2 10h20"/></svg>素材</button>
-      <button id="show-picks"><svg viewBox="0 0 24 24"><path d="M10 3Q10 13 1 13Q10 13 10 22Q10 13 19 13Q10 13 10 3ZM18 1v8M14 5h8"/></svg>AI 选片</button>
       <button id="show-audio" hidden>已导入音频</button>
       <button id="show-music" hidden>配乐</button>
       <button id="show-cuts">转场</button>
@@ -79,6 +78,7 @@
       <button type="button" data-asset-kind="audio" aria-pressed="false">音频</button>
       <button type="button" data-asset-kind="image" aria-pressed="false">图片</button>
     </div>
+    <div class="asset-scroll">
     <div id="asset-list"></div>
     <fieldset id="mix-volume" aria-labelledby="volume-track" hidden disabled>
       <div class="section-heading">
@@ -94,6 +94,7 @@
         <label>音乐淡出（秒）<input id="music-fade-out" type="number" min="0" max="10" step="0.1" value="1.5"></label>
       </div>
     </fieldset>
+    </div>
     <!-- Timeline editing and project restore share these form values. -->
     <div hidden>
       <select id="music-select"><option value=""></option></select>
@@ -114,7 +115,8 @@
   <label for="sources">原片</label><select id="sources"></select>
   <button id="append" class="button secondary">追加素材</button>
   <input id="append-files" type="file" multiple accept="video/*,.mkv,.m4v" hidden>
-  <button id="remove-source" class="button secondary">移除原片</button>
+  <template id="remove-source"><button type="button" class="asset-remove">−</button></template>
+  <button id="start-ai-picks" type="button" class="button primary" aria-haspopup="dialog" aria-controls="preselect-dialog">开始 AI 选片</button>
 
 </section>
     </section>
@@ -271,12 +273,12 @@
 <div id="notice" role="status" aria-live="polite"></div>
 </main>
 <script src="/static/storage.js"></script>
-<script src="/static/transitions.js?v=2"></script><script src="/static/app.js?v=20261221-1"></script><script src="/static/batch.js?v=20261220-1"></script><script src="/static/catch-highlight.js?v=20261220-1"></script><script src="/static/mix-preview.js?v=20261221-2"></script>
+<script src="/static/transitions.js?v=2"></script><script src="/static/app.js?v=20261221-1"></script><script src="/static/batch.js?v=20261222-1"></script><script src="/static/catch-highlight.js?v=20261220-1"></script><script src="/static/mix-preview.js?v=20261221-2"></script>
 <script src="/static/editor-model.js?v=20261220-2"></script>
 <script src="/static/draft-loader.js?v=20261220-1"></script>
-<script src="/static/workflow.js?v=20261220-5"></script>
+<script src="/static/workflow.js?v=20261222-2"></script>
 <script src="/static/editor-layout.js?v=20261219-5"></script>
 <script src="/static/studio.js?v=5"></script>
 <script src="/static/music-clip.js?v=1"></script>
-<script src="/static/editor.js?v=20261222-1"></script>
+<script src="/static/editor.js?v=20261222-3"></script>
 </body></html>
