@@ -25,7 +25,7 @@
   };
   function preview(name) {
     if (preselect && name==='output') return;
-    if (name !== 'source' && tool === 'mark') inspect('shot');
+    if (name !== 'source' && tool === 'mark') inspect('idea');
     if (view==='mix' && transport.auditioning && !busy) transport.seek(position);
     if (view === name) return;
     if (view === 'mix') transport.pause();
@@ -49,9 +49,10 @@
 
   function inspect(name) {
     if (tool === 'mark' && name !== tool && $('catch-focus').getAttribute('aria-pressed') === 'true') $('catch-focus').click();
-    tool = name;
+    tool = name === 'mark' && !preselect ? 'idea' : name;
+    $('mark-tool').hidden = tool !== 'mark';
     for (const b of all('[data-tool]')) {
-      const on = b.dataset.tool === name;
+      const on = b.dataset.tool === tool;
       b.setAttribute('aria-pressed',on);
       $(b.dataset.tool+'-tool').hidden = !on;
     }
@@ -101,7 +102,10 @@
       const first=workflow.included()[0];
       if(first&&!workflow.included().includes(sourceOf())) switchSource(first.source_id??null);
       inspect('mark');
-    } else preview(clips.length?'mix':'source');
+    } else {
+      inspect('idea');
+      preview(clips.length?'mix':'source');
+    }
     refresh();
   }
   $('close-preselect').onclick=()=>setPicks(false);
@@ -312,7 +316,7 @@
     collapseLibrary();
     joining = join;
     selected = clips[i].id;
-    inspect('shot');
+    if (!preselect && tool !== 'idea') inspect('idea');
     highlight();
     if (ranges[i]) {
       preview('mix');
@@ -328,7 +332,6 @@
   }
 
   for (const b of all('[data-tool]')) b.onclick = () => {
-    if (b.dataset.tool === 'shot') { joining=false;highlight(); }
     inspect(b.dataset.tool);
   };
   for (const b of all('[data-view]')) b.onclick = () => {
@@ -348,7 +351,7 @@
   const quality=$('quality-video');
   let qualityKey;
   const renderKey=()=>JSON.stringify([project?.id,clips,manualSelections(),readMix()]);
-  async function renderOutput(isPreview) {
+  async function renderOutput(isPreview, options) {
     const owner=project.id;
     const current=renderKey();
     if (isPreview && current===qualityKey && quality.getAttribute('src')) {
@@ -362,13 +365,14 @@
       if (!isPreview && window.showSaveFilePicker) {
         destination=await window.showSaveFilePicker({suggestedName:safeDownloadName(),
           types:[{description:'MP4 视频',accept:{'video/mp4':['.mp4']}}]});
-      } else if (!isPreview && !confirm('此浏览器会通过下载保存 MP4。继续导出？')) return;
+      }
       const jobStatus=$('job');
       jobStatus.textContent=isPreview?'正在渲染成片预览…':'正在导出集锦…';
       jobStatus.hidden=false;
       setLayoutLoading(true,jobStatus.textContent);
       await save();
-      let job=await api('/api/projects/'+owner+'/exports'+(isPreview?'?preview=true':''),{method:'POST'});
+      const params = new URLSearchParams(isPreview ? {preview:true} : options);
+      let job=await api(`/api/projects/${owner}/exports?${params}`,{method:'POST'});
       while(['queued','running'].includes(job.status)) {
         await new Promise(resolve=>setTimeout(resolve,800));
         job=await api('/api/jobs/'+job.id);
@@ -388,7 +392,8 @@
         notice('已保存到选定位置');
       } else {
         const link=document.createElement('a');
-        link.href=job.download_url;
+        // Leave the filename to the download attribute in browsers without a picker.
+        link.href=job.download_url+'?inline=true';
         link.download=safeDownloadName();
         link.click();
         notice('已交给浏览器下载');
@@ -402,9 +407,25 @@
     }
   }
   $('quality-preview').onclick=()=>{if(!busy&&clips.length) renderOutput(true);};
+  const exportDialog = $('export-dialog');
+  $('export-cancel').onclick = () => exportDialog.close();
+  $('export-form').onsubmit = event => {
+    event.preventDefault();
+    if (busy || !clips.length) return;
+    $('download-name').value = $('export-name').value;
+    safeDownloadName();
+    exportDialog.close();
+    renderOutput(false, {resolution:$('export-size').value, quality:$('export-quality').value});
+  };
   $('export').addEventListener('click',event=>{
     event.stopImmediatePropagation();
-    if(!busy&&clips.length) renderOutput(false);
+    if (busy || !clips.length) return;
+    $('export-name').value = safeDownloadName();
+    $('export-next').textContent = window.showSaveFilePicker ? '选择保存位置' : '导出并下载';
+    $('export-help').textContent = window.showSaveFilePicker
+      ? '保持画面比例。下一步选择保存位置，确认后开始导出。'
+      : '当前浏览器不支持选择位置，将按浏览器下载设置保存。';
+    exportDialog.showModal();
   },true);
   for (const event of ['timeupdate','seeked','play','pause']) quality.addEventListener(event,()=>{if(view==='quality') clock();});
   $('toggle-assets').onclick = () => {

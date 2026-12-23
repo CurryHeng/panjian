@@ -91,6 +91,27 @@ def wait(client, job):
     pytest.fail('job timed out')
 
 
+def test_export_settings(tmp_path):
+    with TestClient(create_app(tmp_path)) as client:
+        url = batch(client)
+        path = tmp_path / 'portrait.mp4'
+        run_ffmpeg(['-f', 'lavfi', '-i', 'color=s=810x1440:d=1', '-c:v', 'libx264', path])
+        source = add(client, url, path.read_bytes()).json()['sources'][0]
+        clip = dict(id='a', source_id=source['source_id'], start=0, end=1)
+        assert client.put(url+'/clips', json=dict(clips=[clip])).is_success
+        assert client.post(url+'/exports?quality=invalid').status_code == 422
+        assert client.post(url+'/exports?resolution=0').status_code == 422
+        result = wait(client, client.post(url+'/exports?resolution=720&quality=high').json())
+        assert result['status'] == 'completed', result
+        assert result['options'] == dict(resolution='720', quality='high')
+        assert 'content-disposition' not in client.get(result['download_url']+'?inline=true').headers
+        frames = imageio_ffmpeg.read_frames(str(tmp_path/'exports'/result['id']/'highlight.mp4'))
+        try:
+            assert next(frames)['size'] == (720, 1280)
+        finally:
+            frames.close()
+
+
 def test_export(tmp_path):
     with TestClient(create_app(tmp_path)) as client:
         url = batch(client)

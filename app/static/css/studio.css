@@ -164,3 +164,16 @@
 #speed-sections div,#speed-sections label{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px}
 #speed-sections input{width:65px}
 .shot .speed-span{position:absolute;top:0;min-width:0;overflow:hidden;padding:0 2px;pointer-events:none;background:var(--panel);border-inline-end:1px solid var(--muted);color:var(--text);font:12px/18px var(--body)}
+
+/* 导出设置 */
+#export-dialog{width:min(460px,calc(100% - 32px));padding:24px;background:var(--panel);color:var(--text);border:1px solid var(--line)}
+#export-dialog::backdrop{background:var(--bg);opacity:.76}
+#export-form{display:grid;gap:16px}
+#export-form header,#export-form>div{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#export-form header{padding-bottom:16px;border-bottom:1px solid var(--line)}
+#export-form h2{margin:0;font:22px var(--display)}
+#export-form label{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;font-size:14px}
+#export-form :is(input,select){width:100%;min-width:0}
+#export-form span,#export-help{margin:0;color:var(--muted);font-size:12px}
+#export-form>div{justify-content:flex-end}
+#presets #speed-sections{grid-column:1/-1}
